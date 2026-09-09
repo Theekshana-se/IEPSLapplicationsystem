@@ -26,7 +26,8 @@ const notificationSchema = new mongoose.Schema({
             'profile_update_approved',
             'profile_update_rejected',
             'document_uploaded',
-            'account_activation'
+            'account_activation',
+            'category_changed'
         ],
         required: true
     },

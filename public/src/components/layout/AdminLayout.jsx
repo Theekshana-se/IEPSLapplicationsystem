@@ -12,7 +12,10 @@ import {
     X,
     Tags,
     ClipboardCheck,
-    UserPlus
+    UserPlus,
+    Calendar,
+    Newspaper,
+    ShieldCheck
 } from 'lucide-react';
 import logo from '../../assets/IEPSL.png';
 
@@ -29,6 +32,8 @@ export default function AdminLayout() {
         { path: '/admin/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
         { path: '/admin/pending', icon: UserCheck, label: 'Pending Registrations' },
         { path: '/admin/members', icon: Users, label: 'All Members' },
+        { path: '/admin/events', icon: Calendar, label: 'Events & Workshops' },
+        { path: '/admin/news', icon: Newspaper, label: 'News & Publications' },
         { path: '/admin/payments', icon: CreditCard, label: 'Payments' },
         ...(user.role === 'admin' ? [
             { path: '/admin/categories', icon: Tags, label: 'Member Categories' },
@@ -63,13 +68,23 @@ export default function AdminLayout() {
                         </div>
                     </div>
 
-                    <button
-                        onClick={handleLogout}
-                        className="btn btn-ghost text-error hover:bg-error-light"
-                    >
-                        <LogOut className="w-4 h-4 mr-2" />
-                        Logout
-                    </button>
+                    <div className="flex items-center gap-3">
+                        <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-gray-100 rounded-lg border border-gray-200">
+                            <ShieldCheck className="w-4 h-4 text-primary-600 shrink-0" />
+                            <div className="text-left">
+                                <p className="text-xs font-semibold text-gray-800 leading-tight">{user.username || user.email || 'Administrator'}</p>
+                                <p className="text-[10px] text-primary-600 font-medium uppercase leading-tight">{user.role || 'Admin'}</p>
+                            </div>
+                        </div>
+
+                        <button
+                            onClick={handleLogout}
+                            className="btn btn-ghost text-error hover:bg-error-light"
+                        >
+                            <LogOut className="w-4 h-4 mr-2" />
+                            Logout
+                        </button>
+                    </div>
                 </div>
             </header>
 

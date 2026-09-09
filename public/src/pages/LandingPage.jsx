@@ -8,7 +8,9 @@ import {
     CheckCircle,
     ArrowRight,
     Menu,
-    X
+    X,
+    Calendar,
+    Newspaper
 } from 'lucide-react';
 import logo from '../assets/IEPSL.png';
 import membershipCard from '../assets/membership-card.png';
@@ -27,6 +29,8 @@ export default function LandingPage() {
     const navLinks = [
         { name: 'Home', path: '/' },
         { name: 'About Us', path: '/about' },
+        { name: 'Events', path: '/events' },
+        { name: 'News', path: '/news' },
         { name: 'Our Work', path: '/work' },
         { name: 'Information', path: '/info' }
     ];
@@ -290,6 +294,67 @@ export default function LandingPage() {
                                 </div>
                             );
                         })}
+                    </div>
+                </div>
+            </section>
+
+            {/* Events & News Showcase Section */}
+            <section className="py-20 px-6 bg-gradient-to-b from-gray-50 to-white border-t border-gray-100">
+                <div className="max-w-7xl mx-auto">
+                    <div className="text-center mb-12">
+                        <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-teal-100 text-teal-800 rounded-full text-xs font-semibold uppercase tracking-wider mb-3">
+                            Connect & Grow
+                        </div>
+                        <h2 className="text-3xl lg:text-4xl font-bold text-gray-900">
+                            Upcoming Events & Institute Insights
+                        </h2>
+                        <p className="text-gray-600 mt-2 max-w-2xl mx-auto text-base">
+                            Participate in accredited workshops, annual general meetings, webinars, and stay updated with official announcements.
+                        </p>
+                    </div>
+
+                    <div className="grid md:grid-cols-2 gap-8">
+                        {/* Events Feature Card */}
+                        <div className="p-8 rounded-2xl bg-white border border-gray-200 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
+                            <div>
+                                <div className="w-12 h-12 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center mb-6">
+                                    <Calendar className="w-6 h-6" />
+                                </div>
+                                <h3 className="text-2xl font-bold text-gray-900 mb-2">Events & Workshops</h3>
+                                <p className="text-gray-600 mb-6 text-sm leading-relaxed">
+                                    Browse the upcoming Annual General Meeting (AGM), technical webinars, professional collaborative events, and paid CPD workshops. Register online with instant confirmation and verifiable participation certificates.
+                                </p>
+                            </div>
+                            <div>
+                                <Link
+                                    to="/events"
+                                    className="inline-flex items-center gap-2 text-teal-700 font-semibold hover:text-teal-800 transition-colors text-sm"
+                                >
+                                    Explore All Events <ArrowRight className="w-4 h-4" />
+                                </Link>
+                            </div>
+                        </div>
+
+                        {/* News Feature Card */}
+                        <div className="p-8 rounded-2xl bg-white border border-gray-200 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
+                            <div>
+                                <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-6">
+                                    <Newspaper className="w-6 h-6" />
+                                </div>
+                                <h3 className="text-2xl font-bold text-gray-900 mb-2">News & Publications</h3>
+                                <p className="text-gray-600 mb-6 text-sm leading-relaxed">
+                                    Read official press releases, environmental policy updates, Institute notifications, research publications, and guidelines issued by the Council of the Institute of Environmental Professionals.
+                                </p>
+                            </div>
+                            <div>
+                                <Link
+                                    to="/news"
+                                    className="inline-flex items-center gap-2 text-blue-700 font-semibold hover:text-blue-800 transition-colors text-sm"
+                                >
+                                    Read Latest News <ArrowRight className="w-4 h-4" />
+                                </Link>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </section>

@@ -11,7 +11,8 @@ import {
     Menu,
     X,
     WalletCards,
-    Pencil
+    Pencil,
+    Calendar
 } from 'lucide-react';
 import logo from '../../assets/IEPSL.png';
 
@@ -26,6 +27,7 @@ export default function MemberLayout() {
     const menuItems = [
         { path: '/member/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
         { path: '/member/profile', icon: User, label: 'My Profile' },
+        { path: '/member/events', icon: Calendar, label: 'My Events & CPD' },
         { path: '/member/update-details', icon: Pencil, label: 'Update Details' },
         { path: '/member/payments', icon: WalletCards, label: 'My Payments' },
         { path: '/member/registration-details', icon: FileText, label: 'Registration Details' },

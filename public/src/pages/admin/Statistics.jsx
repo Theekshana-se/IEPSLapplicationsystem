@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { getStatistics } from '../../api/adminApi';
 import { PieChart, Pie, Cell, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { Users, UserCheck, Clock, XCircle, TrendingUp, Award } from 'lucide-react';
+import { Users, UserCheck, Clock, XCircle, TrendingUp, Award, RefreshCw, AlertCircle } from 'lucide-react';
 
 export default function Statistics() {
     const [stats, setStats] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
 
     useEffect(() => {
         loadStatistics();
@@ -13,12 +14,17 @@ export default function Statistics() {
 
     const loadStatistics = async () => {
         try {
+            setLoading(true);
+            setError('');
             const response = await getStatistics();
             if (response.success) {
                 setStats(response.data);
+            } else {
+                setError(response.message || 'Failed to load statistics.');
             }
         } catch (error) {
             console.error('Error loading statistics:', error);
+            setError(error.message || 'Failed to load statistics. Please check your connection.');
         } finally {
             setLoading(false);
         }
@@ -54,10 +60,35 @@ export default function Statistics() {
 
     return (
         <div className="space-y-6">
-            <div>
-                <h2 className="text-3xl font-bold text-gray-900">Statistics & Analytics</h2>
-                <p className="text-gray-600 mt-1">Comprehensive membership data and insights</p>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                    <h2 className="text-3xl font-bold text-gray-900">Statistics & Analytics</h2>
+                    <p className="text-gray-600 mt-1">Comprehensive membership data and insights</p>
+                </div>
+                <button
+                    onClick={loadStatistics}
+                    className="btn btn-outline flex items-center gap-1.5 self-start sm:self-auto"
+                >
+                    <RefreshCw className="w-4 h-4" />
+                    Refresh
+                </button>
             </div>
+
+            {error && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                        <AlertCircle className="w-5 h-5 shrink-0 text-red-600" />
+                        <span>{error}</span>
+                    </div>
+                    <button
+                        onClick={loadStatistics}
+                        className="btn btn-sm btn-outline text-red-700 border-red-300 hover:bg-red-100 flex items-center gap-1.5 shrink-0"
+                    >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Retry
+                    </button>
+                </div>
+            )}
 
             {/* Statistics Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

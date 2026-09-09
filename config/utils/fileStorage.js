@@ -21,6 +21,12 @@ function getFolderForField(fieldName) {
       return "profile-photos";
     case "paymentProof":
       return "payment-proofs";
+    case "coverImage":
+    case "eventCover":
+      return "event-images";
+    case "newsCover":
+    case "newsImage":
+      return "news-images";
     default:
       return "documents";
   }

@@ -7,6 +7,13 @@ const memberCategorySchema = new mongoose.Schema({
         unique: true,
         trim: true
     },
+    prefix: {
+        type: String,
+        required: true,
+        uppercase: true,
+        trim: true,
+        default: 'M'
+    },
     description: {
         type: String,
         trim: true,
@@ -19,7 +26,7 @@ const memberCategorySchema = new mongoose.Schema({
     createdBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Admin',
-        required: true
+        required: false
     }
 }, { timestamps: true });
 

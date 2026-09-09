@@ -9,9 +9,10 @@ const { contentRoot } = require("./utils/fileStorage");
 const app = express();
 
 // Security middleware
-app.use(helmet());
+app.use(helmet({
+    crossOriginResourcePolicy: false
+}));
 
-// CORS configuration
 // CORS configuration
 app.use(cors({
     origin: function (origin, callback) {
@@ -43,10 +44,19 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
 
-// Rate limiting
+// Rate limiting - relaxed for local development to prevent blocking API requests
 const limiter = rateLimit({
-    windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000, // 15 minutes
-    max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 100 // limit each IP to 100 requests per windowMs
+    windowMs: 15 * 60 * 1000,
+    max: 10000,
+    skip: (req) => {
+        // Skip rate limiting for development/local loopback
+        const ip = req.ip || req.socket?.remoteAddress || '';
+        return ip.includes('127.0.0.1') || ip.includes('::1') || process.env.NODE_ENV !== 'production';
+    },
+    message: {
+        success: false,
+        message: 'Too many requests, please try again later.'
+    }
 });
 app.use('/api/', limiter);
 
@@ -75,6 +85,8 @@ app.use("/api/registration", require("./routes/registrationRoutes"));
 app.use("/api/admin", require("./routes/adminRoutes"));
 app.use("/api/member", require("./routes/memberPortalRoutes"));
 app.use("/api/members", require("./routes/memberRoutes"));
+app.use("/api/events", require("./routes/eventRoutes"));
+app.use("/api/news", require("./routes/newsRoutes"));
 
 // Health check route
 app.get('/api/health', (req, res) => {

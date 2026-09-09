@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const Member = require('../models/Member');
+const MemberCategory = require('../models/MemberCategory');
 const Notification = require('../models/Notification');
 const Payment = require('../models/Payment');
 const generateMembershipId = require('../utils/generateMembershipId');
@@ -302,8 +303,28 @@ exports.approveMember = async (req, res, next) => {
             });
         }
 
-        // Generate membership ID
-        const membershipId = await generateMembershipId();
+        // Check if category is provided in approval request or already set on member
+        const targetCategoryId = req.body.category || req.body.categoryId || member.category;
+        let targetCategory = null;
+
+        if (targetCategoryId) {
+            targetCategory = await MemberCategory.findById(targetCategoryId).lean();
+            if (targetCategory) {
+                member.category = targetCategory._id;
+            }
+        }
+
+        // If no category was assigned, default to 'Member' (M)
+        if (!member.category) {
+            const defaultCategory = await MemberCategory.findOne({ prefix: 'M', isActive: true }).lean();
+            if (defaultCategory) {
+                member.category = defaultCategory._id;
+                targetCategory = defaultCategory;
+            }
+        }
+
+        // Generate membership ID matching the selected category!
+        const membershipId = await generateMembershipId(targetCategory || member.category || req.body.prefix);
 
         // Update member
         member.status = 'active';
@@ -313,6 +334,7 @@ exports.approveMember = async (req, res, next) => {
         member.reviewNotes = req.body.notes || '';
 
         await member.save();
+        await member.populate('category', 'name description prefix isActive');
 
         // Send approval email
         sendApprovalEmail(
@@ -415,44 +437,51 @@ exports.rejectMember = async (req, res, next) => {
 // @access  Private (Admin)
 exports.getStatistics = async (req, res, next) => {
     try {
-        const totalMembers = await Member.countDocuments({ status: { $in: ['approved', 'active'] } });
-        const pendingApplications = await Member.countDocuments({ status: 'pending', submittedAt: { $exists: true } });
-        const activeMembers = await Member.countDocuments({ status: 'active' });
-        const rejectedApplications = await Member.countDocuments({ status: 'rejected' });
-        const payments = await Payment.find().lean();
-        const renewalOverview = await buildRenewalOverview();
-
-        // Get recent registrations (last 30 days)
         const thirtyDaysAgo = new Date();
         thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-        const recentRegistrations = await Member.countDocuments({
-            createdAt: { $gte: thirtyDaysAgo }
-        });
 
-        const membersByDistrict = await Member.aggregate([
-            {
-                $group: {
-                    _id: '$personalDetails.district',
-                    count: { $sum: 1 }
-                }
-            },
-            { $project: { _id: 0, district: '$_id', count: 1 } },
-            { $sort: { count: -1, district: 1 } }
-        ]);
-
-        const monthlyRegistrations = await Member.aggregate([
-            {
-                $match: {
-                    createdAt: { $gte: thirtyDaysAgo }
-                }
-            },
-            {
-                $group: {
-                    _id: { $dateToString: { format: '%b', date: '$createdAt' } },
-                    count: { $sum: 1 }
-                }
-            },
-            { $project: { _id: 0, month: '$_id', count: 1 } }
+        const [
+            totalMembers,
+            pendingApplications,
+            activeMembers,
+            rejectedApplications,
+            payments,
+            renewalOverview,
+            recentRegistrations,
+            membersByDistrict,
+            monthlyRegistrations
+        ] = await Promise.all([
+            Member.countDocuments({ status: { $in: ['approved', 'active'] } }),
+            Member.countDocuments({ status: 'pending', submittedAt: { $exists: true } }),
+            Member.countDocuments({ status: 'active' }),
+            Member.countDocuments({ status: 'rejected' }),
+            Payment.find().lean(),
+            buildRenewalOverview(),
+            Member.countDocuments({ createdAt: { $gte: thirtyDaysAgo } }),
+            Member.aggregate([
+                {
+                    $group: {
+                        _id: '$personalDetails.district',
+                        count: { $sum: 1 }
+                    }
+                },
+                { $project: { _id: 0, district: '$_id', count: 1 } },
+                { $sort: { count: -1, district: 1 } }
+            ]),
+            Member.aggregate([
+                {
+                    $match: {
+                        createdAt: { $gte: thirtyDaysAgo }
+                    }
+                },
+                {
+                    $group: {
+                        _id: { $dateToString: { format: '%b', date: '$createdAt' } },
+                        count: { $sum: 1 }
+                    }
+                },
+                { $project: { _id: 0, month: '$_id', count: 1 } }
+            ])
         ]);
 
         const totalPaymentReceived = payments

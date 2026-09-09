@@ -11,6 +11,7 @@ const {
   buildRenewalOverview,
   summarizeMemberPayments,
 } = require("../utils/paymentTracking");
+const PaymentGatewayService = require("../utils/paymentGatewayService");
 
 function serializePayment(payment) {
   const plain =
@@ -345,3 +346,83 @@ exports.getMemberPaymentOverview = async (memberId, year = new Date().getFullYea
     payments: payments.map(serializePayment),
   };
 };
+
+exports.createGatewaySession = async (req, res, next) => {
+  try {
+    const { amount, purpose, relatedId } = req.body;
+    const session = await PaymentGatewayService.createCheckoutSession({
+      amount: Number(amount),
+      currency: "LKR",
+      purpose: purpose || "IEPSL Payment",
+      relatedId,
+      customer: {
+        fullName: req.user?.personalDetails?.fullName || req.user?.username || "Guest Member",
+        email: req.user?.personalDetails?.personalEmail || req.user?.email || "guest@iepsl.lk",
+        phone: req.user?.personalDetails?.mobileNumber || "",
+      },
+    });
+    res.status(200).json({ success: true, data: session });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.completeGatewayPayment = async (req, res, next) => {
+  try {
+    const { amount, paymentType, paymentYear, cardDetails, orderId } = req.body;
+    const member = req.user;
+
+    const gatewayResult = await PaymentGatewayService.processPayment({
+      orderId: orderId || `MEM-${member._id}-${Date.now()}`,
+      amount: Number(amount),
+      currency: "LKR",
+      cardDetails,
+      customer: {
+        fullName: member.personalDetails?.fullName,
+        email: member.personalDetails?.personalEmail,
+        phone: member.personalDetails?.mobileNumber,
+      },
+    });
+
+    const payment = await Payment.create({
+      memberId: member._id,
+      membershipId: member.membershipId || "MEMBER",
+      paymentType: paymentType || "annual",
+      amount: Number(amount),
+      paymentYear: Number(paymentYear) || new Date().getFullYear(),
+      currency: "LKR",
+      paymentMethod: "gateway",
+      paymentStatus: "completed",
+      transactionId: gatewayResult.transactionId,
+      receiptNumber: gatewayResult.receiptNumber,
+      paidAt: new Date(),
+      source: "member",
+      submittedByMember: true,
+      gatewayDetails: {
+        gateway: gatewayResult.gateway,
+        referenceId: gatewayResult.transactionId,
+        orderId: gatewayResult.orderId,
+        cardType: gatewayResult.cardDetails.cardType,
+        paymentGatewayResponse: gatewayResult,
+      },
+    });
+
+    if (member.personalDetails?.personalEmail) {
+      sendPaymentVerifiedEmail(
+        member.personalDetails.personalEmail,
+        member.personalDetails.nameWithInitials,
+        payment.amount,
+        payment.paymentYear
+      ).catch((err) => console.error(err));
+    }
+
+    res.status(201).json({
+      success: true,
+      message: "Online payment completed successfully",
+      data: serializePayment(payment),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+

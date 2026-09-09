@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { getPendingRegistrations, approveMember, rejectMember, getMemberDetails } from '../../api/adminApi';
-import { Search, Eye, CheckCircle, XCircle, Clock } from 'lucide-react';
+import {
+    getPendingRegistrations,
+    approveMember,
+    rejectMember,
+    getMemberDetails,
+    getMemberCategories
+} from '../../api/adminApi';
+import { Search, Eye, CheckCircle, XCircle, Clock, Shield, Tag, Layers, Check, RefreshCw, AlertCircle } from 'lucide-react';
 import { formatDate } from '../../utils/helpers';
 import Modal from '../../components/Modal';
 import Toast from '../../components/Toast';
@@ -8,30 +14,61 @@ import DocumentPanel from '../../components/documents/DocumentPanel';
 
 export default function PendingRegistrations() {
     const [applications, setApplications] = useState([]);
+    const [categories, setCategories] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
     const [search, setSearch] = useState('');
     const [selectedMember, setSelectedMember] = useState(null);
     const [showModal, setShowModal] = useState(false);
+
+    // Approval modal
+    const [showApproveModal, setShowApproveModal] = useState(false);
+    const [approveMemberTarget, setApproveMemberTarget] = useState(null);
+    const [selectedCategory, setSelectedCategory] = useState('');
+    const [approvalNotes, setApprovalNotes] = useState('');
+
+    // Rejection modal
     const [showRejectModal, setShowRejectModal] = useState(false);
     const [rejectionReason, setRejectionReason] = useState('');
     const [rejectMemberId, setRejectMemberId] = useState(null);
+
     const [actionLoading, setActionLoading] = useState(false);
     const [notification, setNotification] = useState({ show: false, message: '', type: 'success' });
 
     useEffect(() => {
         loadApplications();
+        loadCategories();
     }, [search]);
 
     const loadApplications = async () => {
         try {
+            setLoading(true);
+            setError('');
             const response = await getPendingRegistrations(1, 50, search);
             if (response.success) {
-                setApplications(response.data.members);
+                setApplications(response.data.members || []);
+            } else {
+                setError(response.message || 'Failed to load applications.');
             }
         } catch (error) {
             console.error('Error loading applications:', error);
+            setError(error.message || 'Failed to load pending applications. Please check your connection.');
         } finally {
             setLoading(false);
+        }
+    };
+
+    const loadCategories = async () => {
+        try {
+            const response = await getMemberCategories();
+            if (response.success && response.data) {
+                setCategories(response.data);
+                if (response.data.length > 0 && !selectedCategory) {
+                    setSelectedCategory(response.data[0]._id);
+                }
+            }
+        } catch (error) {
+            console.error('Error loading member categories:', error);
         }
     };
 
@@ -52,14 +89,36 @@ export default function PendingRegistrations() {
         setTimeout(() => setNotification({ show: false, message: '', type: 'success' }), 3000);
     };
 
-    const handleApprove = async (memberId) => {
-        // if (!confirm('Are you sure you want to approve this application?')) return; // Replaced with immediate action for now or could add a confirmation modal later
+    const initApprove = (member) => {
+        setApproveMemberTarget(member);
+        setApprovalNotes('');
+        const memberCatId = member.category?._id || (typeof member.category === 'string' ? member.category : null);
+        if (memberCatId && categories.some(c => c._id === memberCatId)) {
+            setSelectedCategory(memberCatId);
+        } else if (categories.length > 0) {
+            // Find default "Member" or first category
+            const defaultCat = categories.find(c => c.prefix === 'M') || categories[0];
+            setSelectedCategory(defaultCat._id);
+        }
+        setShowApproveModal(true);
+    };
+
+    const confirmApprove = async () => {
+        if (!approveMemberTarget) return;
 
         setActionLoading(true);
         try {
-            await approveMember(memberId);
-            showNotification('Member approved successfully!', 'success');
+            const targetCat = categories.find(c => c._id === selectedCategory);
+            const response = await approveMember(approveMemberTarget._id, {
+                category: selectedCategory,
+                prefix: targetCat?.prefix || 'M',
+                notes: approvalNotes
+            });
+
+            const issuedId = response.data?.member?.membershipId || '';
+            showNotification(`Member approved! Assigned Membership ID: ${issuedId}`, 'success');
             loadApplications();
+            setShowApproveModal(false);
             setShowModal(false);
         } catch (error) {
             showNotification('Error approving member: ' + error.message, 'error');
@@ -94,17 +153,44 @@ export default function PendingRegistrations() {
         }
     };
 
+    const activeCatObj = categories.find(c => c._id === selectedCategory);
+
     return (
         <div className="space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <h2 className="text-3xl font-bold text-gray-900">Pending Registrations</h2>
-                    <p className="text-gray-600 mt-1">Review and approve membership applications</p>
+                    <p className="text-gray-600 mt-1">Review, categorize, and approve membership applications</p>
                 </div>
-                <span className="badge badge-warning text-lg px-4 py-2">
-                    {applications.length} Pending
-                </span>
+                <div className="flex items-center gap-3">
+                    <span className="badge badge-warning text-lg px-4 py-2">
+                        {applications.length} Pending
+                    </span>
+                    <button
+                        onClick={loadApplications}
+                        className="btn btn-outline flex items-center gap-1.5"
+                    >
+                        <RefreshCw className="w-4 h-4" />
+                        Refresh
+                    </button>
+                </div>
             </div>
+
+            {error && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                        <AlertCircle className="w-5 h-5 shrink-0 text-red-600" />
+                        <span>{error}</span>
+                    </div>
+                    <button
+                        onClick={loadApplications}
+                        className="btn btn-sm btn-outline text-red-700 border-red-300 hover:bg-red-100 flex items-center gap-1.5 shrink-0"
+                    >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Retry
+                    </button>
+                </div>
+            )}
 
             {/* Search */}
             <div className="card">
@@ -168,12 +254,14 @@ export default function PendingRegistrations() {
                                                     <button
                                                         onClick={() => viewDetails(member._id)}
                                                         className="btn btn-ghost btn-sm"
+                                                        title="View Details"
                                                     >
                                                         <Eye className="w-4 h-4" />
                                                     </button>
                                                     <button
-                                                        onClick={() => handleApprove(member._id)}
+                                                        onClick={() => initApprove(member)}
                                                         className="btn btn-ghost btn-sm text-success"
+                                                        title="Approve Member"
                                                         disabled={actionLoading}
                                                     >
                                                         <CheckCircle className="w-4 h-4" />
@@ -181,6 +269,7 @@ export default function PendingRegistrations() {
                                                     <button
                                                         onClick={() => initReject(member._id)}
                                                         className="btn btn-ghost btn-sm text-error"
+                                                        title="Reject Application"
                                                         disabled={actionLoading}
                                                     >
                                                         <XCircle className="w-4 h-4" />
@@ -206,7 +295,7 @@ export default function PendingRegistrations() {
                     selectedMember && (
                         <div className="flex gap-4 w-full">
                             <button
-                                onClick={() => handleApprove(selectedMember._id)}
+                                onClick={() => initApprove(selectedMember)}
                                 disabled={actionLoading}
                                 className="btn btn-primary flex-1"
                             >
@@ -245,6 +334,102 @@ export default function PendingRegistrations() {
                             documentDetails={selectedMember.documentDetails}
                             title="Submitted Documents"
                         />
+                    </div>
+                )}
+            </Modal>
+
+            {/* Category Approval Modal */}
+            <Modal
+                isOpen={showApproveModal}
+                onClose={() => setShowApproveModal(false)}
+                title="Approve Membership Application"
+                maxWidth="max-w-lg"
+                actions={
+                    <>
+                        <button
+                            onClick={() => setShowApproveModal(false)}
+                            className="btn btn-ghost"
+                            disabled={actionLoading}
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            onClick={confirmApprove}
+                            className="btn btn-primary px-6"
+                            disabled={actionLoading}
+                        >
+                            {actionLoading ? (
+                                <span className="flex items-center gap-2">
+                                    <div className="spinner w-4 h-4"></div>
+                                    Approving & Assigning ID...
+                                </span>
+                            ) : (
+                                <span className="flex items-center gap-2">
+                                    <Check className="w-4 h-4" />
+                                    Confirm Approval
+                                </span>
+                            )}
+                        </button>
+                    </>
+                }
+            >
+                {approveMemberTarget && (
+                    <div className="text-left space-y-4">
+                        <div className="bg-gray-50 p-3 rounded-lg border border-gray-200">
+                            <div className="text-sm font-semibold text-gray-900">
+                                {approveMemberTarget.personalDetails?.fullName || approveMemberTarget.personalDetails?.nameWithInitials}
+                            </div>
+                            <div className="text-xs text-gray-500 mt-0.5">
+                                NIC: {approveMemberTarget.personalDetails?.nicNumber} &bull; Email: {approveMemberTarget.personalDetails?.personalEmail}
+                            </div>
+                        </div>
+
+                        {/* Category Selector */}
+                        <div>
+                            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                                Select Membership Category <span className="text-red-500">*</span>
+                            </label>
+                            <select
+                                value={selectedCategory}
+                                onChange={(e) => setSelectedCategory(e.target.value)}
+                                className="input w-full text-sm font-medium"
+                            >
+                                {categories.map((c) => (
+                                    <option key={c._id} value={c._id}>
+                                        [{c.prefix || 'M'}] {c.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {/* ID Numbering Preview Badge */}
+                        <div className="bg-teal-50 border border-teal-200 rounded-lg p-3">
+                            <div className="text-xs text-teal-800 font-medium">
+                                Category Sequential Numbering Format:
+                            </div>
+                            <div className="mt-1 flex items-center gap-2">
+                                <span className="font-mono text-sm font-bold text-teal-900 bg-white px-2.5 py-1 rounded border border-teal-300">
+                                    {activeCatObj?.prefix || 'M'}-0XXXXX
+                                </span>
+                                <span className="text-xs text-teal-700">
+                                    (e.g., {activeCatObj?.prefix || 'M'}-011250)
+                                </span>
+                            </div>
+                        </div>
+
+                        {/* Approval Notes */}
+                        <div>
+                            <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+                                Review Notes (Optional)
+                            </label>
+                            <textarea
+                                value={approvalNotes}
+                                onChange={(e) => setApprovalNotes(e.target.value)}
+                                className="input w-full text-sm py-2"
+                                rows={3}
+                                placeholder="Add any approval remarks or Council review references..."
+                            />
+                        </div>
                     </div>
                 )}
             </Modal>

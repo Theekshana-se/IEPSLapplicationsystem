@@ -98,3 +98,30 @@ exports.generateToken = (id, type) => {
         { expiresIn: process.env.JWT_EXPIRE || '7d' }
     );
 };
+
+// Optional auth - parse token if present, but proceed if not
+exports.optionalAuth = async (req, res, next) => {
+    try {
+        let token;
+        if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+            token = req.headers.authorization.split(' ')[1];
+        }
+        if (token) {
+            try {
+                const decoded = jwt.verify(token, process.env.JWT_SECRET);
+                if (decoded.type === 'member') {
+                    req.user = await Member.findById(decoded.id);
+                    req.userType = 'member';
+                } else if (decoded.type === 'admin') {
+                    req.user = await Admin.findById(decoded.id);
+                    req.userType = 'admin';
+                }
+            } catch (err) {
+                // Ignore invalid token in optional mode
+            }
+        }
+        next();
+    } catch (error) {
+        next();
+    }
+};

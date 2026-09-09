@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { assignMemberCategory, getAllMembers, getMemberCategories, getMemberDetails, sendImportedMemberActivations, sendMemberActivation } from '../../api/adminApi';
-import { Search, Eye, Filter, Download, Users as UsersIcon, KeyRound, Send } from 'lucide-react';
+import { Search, Eye, Filter, Download, Users as UsersIcon, KeyRound, Send, RefreshCw, AlertCircle } from 'lucide-react';
 import { formatDate } from '../../utils/helpers';
 import DocumentPanel from '../../components/documents/DocumentPanel';
 
@@ -8,6 +8,7 @@ export default function AllMembers() {
     const [members, setMembers] = useState([]);
     const [categories, setCategories] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [fetchError, setFetchError] = useState('');
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
     const [selectedMember, setSelectedMember] = useState(null);
@@ -27,12 +28,17 @@ export default function AllMembers() {
 
     const loadMembers = async () => {
         try {
+            setLoading(true);
+            setFetchError('');
             const response = await getAllMembers(1, 100, search, statusFilter);
             if (response.success) {
-                setMembers(response.data.members);
+                setMembers(response.data.members || []);
+            } else {
+                setFetchError(response.message || 'Failed to load members.');
             }
         } catch (error) {
             console.error('Error loading members:', error);
+            setFetchError(error.message || 'Failed to load members. Please check your connection.');
         } finally {
             setLoading(false);
         }
@@ -122,6 +128,14 @@ export default function AllMembers() {
                 <div className="flex flex-wrap gap-3 justify-end">
                     <button
                         type="button"
+                        onClick={loadMembers}
+                        className="btn btn-outline"
+                    >
+                        <RefreshCw className="w-4 h-4 mr-2" />
+                        Refresh
+                    </button>
+                    <button
+                        type="button"
                         onClick={handleSendImportedActivations}
                         disabled={activationLoading}
                         className="btn btn-primary"
@@ -135,6 +149,22 @@ export default function AllMembers() {
                     </button>
                 </div>
             </div>
+
+            {fetchError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                        <AlertCircle className="w-5 h-5 shrink-0 text-red-600" />
+                        <span>{fetchError}</span>
+                    </div>
+                    <button
+                        onClick={loadMembers}
+                        className="btn btn-sm btn-outline text-red-700 border-red-300 hover:bg-red-100 flex items-center gap-1.5 shrink-0"
+                    >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Retry
+                    </button>
+                </div>
+            )}
 
             {actionMessage && (
                 <div className="p-4 bg-success-light border border-success rounded-lg text-success-dark">

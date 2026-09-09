@@ -23,8 +23,9 @@ export const getMemberDetails = async (memberId) => {
 };
 
 // Approve member
-export const approveMember = async (memberId, notes = '') => {
-    const response = await api.put(`/admin/member/${memberId}/approve`, { notes });
+export const approveMember = async (memberId, data = '') => {
+    const payload = typeof data === 'string' ? { notes: data } : (data || {});
+    const response = await api.put(`/admin/member/${memberId}/approve`, payload);
     return response.data;
 };
 

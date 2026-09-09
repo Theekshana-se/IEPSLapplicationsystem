@@ -1,66 +1,101 @@
+import React from 'react';
 import { Navigate } from 'react-router-dom';
 
-// Protected Route Component - Requires Authentication
+// Safely parse stored user object
+const getStoredUser = () => {
+    try {
+        const userStr = localStorage.getItem('user');
+        return userStr ? JSON.parse(userStr) : null;
+    } catch {
+        return null;
+    }
+};
+
+// Generic Protected Route - requires a token and valid user
 export const ProtectedRoute = ({ children }) => {
     const token = localStorage.getItem('token');
+    const user = getStoredUser();
 
-    if (!token) {
+    if (!token || !user) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
         return <Navigate to="/login" replace />;
     }
 
     return children;
 };
 
+// Admin Route Guard - strictly requires userType === 'admin' and matching role
 export const RoleRoute = ({ children, roles }) => {
     const token = localStorage.getItem('token');
-    const userStr = localStorage.getItem('user');
-    if (!token || !userStr) return <Navigate to="/login" replace />;
+    const user = getStoredUser();
 
-    try {
-        const user = JSON.parse(userStr);
-        if (user.userType !== 'admin' || !roles.includes(user.role)) {
-            return <Navigate to={user.role === 'super_admin' ? '/admin/administrators' : '/admin/dashboard'} replace />;
-        }
-        return children;
-    } catch {
+    if (!token || !user) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
         return <Navigate to="/login" replace />;
     }
+
+    // If user is a member attempting to access admin route, redirect to member dashboard
+    if (user.userType !== 'admin') {
+        return <Navigate to="/member/dashboard" replace />;
+    }
+
+    // Role check if roles are provided
+    if (roles && roles.length > 0 && !roles.includes(user.role)) {
+        // Super admin should go to administrators provisioning if they lack normal admin role
+        if (user.role === 'super_admin') {
+            return <Navigate to="/admin/administrators" replace />;
+        }
+        return <Navigate to="/admin/dashboard" replace />;
+    }
+
+    return children;
+};
+
+// Alias AdminRoute to RoleRoute for clean semantics
+export const AdminRoute = RoleRoute;
+
+// Member Route Guard - strictly requires userType === 'member'
+export const MemberRoute = ({ children }) => {
+    const token = localStorage.getItem('token');
+    const user = getStoredUser();
+
+    if (!token || !user) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        return <Navigate to="/login" replace />;
+    }
+
+    // If user is an admin attempting to access member route, redirect to admin portal
+    if (user.userType === 'admin') {
+        return <Navigate to={user.role === 'super_admin' ? '/admin/administrators' : '/admin/dashboard'} replace />;
+    }
+
+    // If registration is incomplete (steps 1-7) and status is pending, redirect to registration flow
+    const currentStep = user.currentStep || 0;
+    if (currentStep > 0 && currentStep < 8 && user.status === 'pending') {
+        return <Navigate to={`/registration/step${currentStep + 1}`} replace />;
+    }
+
+    return children;
 };
 
 // Public Route Component - Redirects if already authenticated
 export const PublicRoute = ({ children }) => {
     const token = localStorage.getItem('token');
-    const userStr = localStorage.getItem('user');
+    const user = getStoredUser();
 
     // Only redirect if we have both token AND valid user data
-    if (token && userStr) {
-        try {
-            const user = JSON.parse(userStr);
-
-            // Validate that user object has required properties
-            if (!user || !user.userType) {
-                // Invalid user data, clear and allow access
-                localStorage.removeItem('user');
-                localStorage.removeItem('token');
-                return children;
+    if (token && user && user.userType) {
+        if (user.userType === 'admin') {
+            return <Navigate to={user.role === 'super_admin' ? '/admin/administrators' : '/admin/dashboard'} replace />;
+        } else if (user.userType === 'member') {
+            const currentStep = user.currentStep || 0;
+            if (currentStep > 0 && currentStep < 8 && user.status === 'pending') {
+                return <Navigate to={`/registration/step${currentStep + 1}`} replace />;
             }
-
-            // Redirect based on user type
-            if (user.userType === 'admin') {
-                return <Navigate to={user.role === 'super_admin' ? '/admin/administrators' : '/admin/dashboard'} replace />;
-            } else if (user.userType === 'member') {
-                // Check if registration is complete
-                const currentStep = user.currentStep || 0;
-                if (currentStep > 0 && currentStep < 8) {
-                    return <Navigate to={`/registration/step${currentStep + 1}`} replace />;
-                }
-                return <Navigate to="/member/dashboard" replace />;
-            }
-        } catch (error) {
-            // If JSON parsing fails, clear invalid data and allow access
-            console.error('Error parsing user data:', error);
-            localStorage.removeItem('user');
-            localStorage.removeItem('token');
+            return <Navigate to="/member/dashboard" replace />;
         }
     }
 
@@ -70,39 +105,29 @@ export const PublicRoute = ({ children }) => {
 // Registration Route Guard - Ensures sequential step completion
 export const RegistrationRoute = ({ children, stepNumber }) => {
     const token = localStorage.getItem('token');
-    const userStr = localStorage.getItem('user');
+    const user = getStoredUser();
 
-    // Must be logged in to access registration steps
-    if (!token) {
-        return <Navigate to="/login" replace />;
-    }
-
-    if (!userStr) {
-        return <Navigate to="/login" replace />;
-    }
-
-    try {
-        const user = JSON.parse(userStr);
-
-        // Check if user is trying to skip steps
-        const currentStep = user.currentStep || 1;
-
-        // Allow access to current step or previous steps
-        if (stepNumber > currentStep + 1) {
-            // Redirect to the next allowed step
-            return <Navigate to={`/registration/step${currentStep + 1}`} replace />;
-        }
-
-        // If registration is complete (step 8 done), redirect to member dashboard
-        if (currentStep >= 8 && user.status !== 'pending') {
-            return <Navigate to="/member/dashboard" replace />;
-        }
-
-        return children;
-    } catch (error) {
-        // If JSON parsing fails, clear invalid data and redirect to login
-        localStorage.removeItem('user');
+    if (!token || !user) {
         localStorage.removeItem('token');
+        localStorage.removeItem('user');
         return <Navigate to="/login" replace />;
     }
+
+    if (user.userType === 'admin') {
+        return <Navigate to="/admin/dashboard" replace />;
+    }
+
+    const currentStep = user.currentStep || 1;
+
+    // Disallow skipping ahead
+    if (stepNumber > currentStep + 1) {
+        return <Navigate to={`/registration/step${currentStep + 1}`} replace />;
+    }
+
+    // If registration is complete (step 8 done and active), redirect to member dashboard
+    if (currentStep >= 8 && user.status !== 'pending') {
+        return <Navigate to="/member/dashboard" replace />;
+    }
+
+    return children;
 };

@@ -4,14 +4,16 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node scripts/test_all.js",
     "start": "node server.js",
+    "test:all": "node scripts/test_all.js",
+    "test:member-id": "node scripts/test_member_id.js",
+    "test:email": "node scripts/test_smtp_email.js",
+    "test:events": "node scripts/test_events.js",
+    "test:payment": "node scripts/test_payment_gateway.js",
+    "test:news": "node scripts/test_news.js",
     "email:test": "node scripts/testEmail.js"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",

@@ -3,6 +3,7 @@ const MemberCategory = require('../models/MemberCategory');
 const MemberUpdateRequest = require('../models/MemberUpdateRequest');
 const Admin = require('../models/Admin');
 const Notification = require('../models/Notification');
+const generateMembershipId = require('../utils/generateMembershipId');
 
 const allowedPersonalFields = [
     'prefix', 'nameWithInitials', 'fullName', 'dateOfBirth', 'nicNumber',
@@ -172,6 +173,7 @@ exports.createCategory = async (req, res, next) => {
     try {
         const category = await MemberCategory.create({
             name: req.body.name,
+            prefix: (req.body.prefix || 'M').toUpperCase().trim(),
             description: req.body.description || '',
             createdBy: req.user._id
         });
@@ -183,7 +185,7 @@ exports.updateCategory = async (req, res, next) => {
     try {
         const category = await MemberCategory.findByIdAndUpdate(
             req.params.categoryId,
-            pickFields(req.body, ['name', 'description', 'isActive']),
+            pickFields(req.body, ['name', 'prefix', 'description', 'isActive']),
             { new: true, runValidators: true }
         );
         if (!category) return res.status(404).json({ success: false, message: 'Category not found.' });
@@ -207,10 +209,77 @@ exports.assignMemberCategory = async (req, res, next) => {
         if (categoryId && !await MemberCategory.exists({ _id: categoryId, isActive: true })) {
             return res.status(400).json({ success: false, message: 'Select an active member category.' });
         }
-        const member = await Member.findByIdAndUpdate(req.params.memberId, { category: categoryId }, { new: true })
-            .populate('category', 'name description isActive');
+
+        const member = await Member.findById(req.params.memberId);
         if (!member) return res.status(404).json({ success: false, message: 'Member not found.' });
-        res.json({ success: true, message: 'Member category assigned.', data: member });
+
+        const previousCategoryId = member.category ? String(member.category) : null;
+        const newCategoryId = categoryId ? String(categoryId) : null;
+        const categoryChanged = previousCategoryId !== newCategoryId;
+
+        let newCategory = null;
+        if (categoryId) {
+            newCategory = await MemberCategory.findById(categoryId).lean();
+        }
+
+        member.category = categoryId;
+
+        let oldMembershipId = member.membershipId;
+        let idUpdated = false;
+
+        // If the member is active or approved and already has a membershipId:
+        // When category changes, keep the numbers in the ID and only change the prefix!
+        if (categoryChanged && newCategory && (member.membershipId || member.status === 'active' || member.status === 'approved')) {
+            const targetPrefix = (newCategory.prefix || 'M').toUpperCase();
+
+            if (member.membershipId) {
+                // Keep the exact sequence numbers and only replace the prefix
+                const match = member.membershipId.match(/^([A-Z]{1,3})-?(\d+)$/i);
+                if (match) {
+                    const currentPrefix = match[1].toUpperCase();
+                    const numberPart = match[2];
+
+                    if (currentPrefix !== targetPrefix) {
+                        member.membershipId = `${targetPrefix}-${numberPart}`;
+                        idUpdated = true;
+                    }
+                } else {
+                    const digits = member.membershipId.replace(/\D/g, '');
+                    if (digits) {
+                        const padded = digits.padStart(6, '0');
+                        member.membershipId = `${targetPrefix}-${padded}`;
+                        idUpdated = true;
+                    } else {
+                        member.membershipId = await generateMembershipId(newCategory);
+                        idUpdated = true;
+                    }
+                }
+            } else {
+                // Member does not have an ID yet, generate initial ID
+                member.membershipId = await generateMembershipId(newCategory);
+                idUpdated = true;
+            }
+        }
+
+        await member.save();
+        await member.populate('category', 'name description prefix isActive');
+
+        let message = 'Member category assigned.';
+        if (idUpdated) {
+            message = `Category updated to "${newCategory.name}". Membership ID updated from ${oldMembershipId} to ${member.membershipId}.`;
+
+            // Create notification for member
+            await Notification.create({
+                recipientId: member._id,
+                recipientType: 'member',
+                type: 'category_changed',
+                title: 'Membership Category Updated',
+                message: `Your membership category has been updated to "${newCategory.name}". Your new Membership ID is ${member.membershipId}.`,
+                metadata: { oldMembershipId, newMembershipId: member.membershipId, categoryId: newCategory._id }
+            });
+        }
+
+        res.json({ success: true, message, data: member });
     } catch (error) { next(error); }
 };
 

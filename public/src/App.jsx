@@ -17,6 +17,8 @@ import PaymentManagement from './pages/admin/PaymentManagement';
 import MemberCategories from './pages/admin/MemberCategories';
 import ProfileUpdateRequests from './pages/admin/ProfileUpdateRequests';
 import AdministratorProvisioning from './pages/admin/AdministratorProvisioning';
+import EventManagement from './pages/admin/EventManagement';
+import NewsManagement from './pages/admin/NewsManagement';
 
 // Member
 import MemberLayout from './components/layout/MemberLayout';
@@ -27,14 +29,20 @@ import MembershipCard from './pages/member/MembershipCard';
 import MemberNotifications from './pages/member/MemberNotifications';
 import MemberPayments from './pages/member/MemberPayments';
 import MemberUpdateDetails from './pages/member/MemberUpdateDetails';
+import MyEvents from './pages/member/MyEvents';
 
 // Public Pages
 import AboutPage from './pages/AboutPage';
 import WorkPage from './pages/WorkPage';
 import InfoPage from './pages/InfoPage';
+import EventsPage from './pages/EventsPage';
+import EventDetailPage from './pages/EventDetailPage';
+import CertificateView from './pages/CertificateView';
+import NewsPage from './pages/NewsPage';
+import NewsDetailPage from './pages/NewsDetailPage';
 
 // Route Protection
-import { ProtectedRoute, PublicRoute, RoleRoute } from './components/ProtectedRoute';
+import { ProtectedRoute, PublicRoute, RoleRoute, AdminRoute, MemberRoute } from './components/ProtectedRoute';
 
 import './index.css';
 
@@ -47,6 +55,11 @@ function App() {
         <Route path="/about" element={<AboutPage />} />
         <Route path="/work" element={<WorkPage />} />
         <Route path="/info" element={<InfoPage />} />
+        <Route path="/events" element={<EventsPage />} />
+        <Route path="/events/:id" element={<EventDetailPage />} />
+        <Route path="/certificate/:certificateId" element={<CertificateView />} />
+        <Route path="/news" element={<NewsPage />} />
+        <Route path="/news/:id" element={<NewsDetailPage />} />
 
         {/* Auth Routes - Redirect if already logged in */}
         <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
@@ -61,12 +74,14 @@ function App() {
           </ProtectedRoute>
         } />
 
-        {/* Admin Routes - Protected */}
-        <Route path="/admin" element={<ProtectedRoute><AdminLayout /></ProtectedRoute>}>
+        {/* Admin Routes - Protected by AdminRoute */}
+        <Route path="/admin" element={<AdminRoute><AdminLayout /></AdminRoute>}>
           <Route index element={<Navigate to={JSON.parse(localStorage.getItem('user') || '{}').role === 'super_admin' ? '/admin/administrators' : '/admin/dashboard'} replace />} />
           <Route path="dashboard" element={<RoleRoute roles={['admin', 'reviewer']}><AdminDashboard /></RoleRoute>} />
           <Route path="pending" element={<RoleRoute roles={['admin', 'reviewer']}><PendingRegistrations /></RoleRoute>} />
           <Route path="members" element={<RoleRoute roles={['admin', 'reviewer']}><AllMembers /></RoleRoute>} />
+          <Route path="events" element={<RoleRoute roles={['admin', 'reviewer']}><EventManagement /></RoleRoute>} />
+          <Route path="news" element={<RoleRoute roles={['admin', 'reviewer']}><NewsManagement /></RoleRoute>} />
           <Route path="statistics" element={<RoleRoute roles={['admin', 'reviewer']}><Statistics /></RoleRoute>} />
           <Route path="payments" element={<RoleRoute roles={['admin', 'reviewer']}><PaymentManagement /></RoleRoute>} />
           <Route path="categories" element={<RoleRoute roles={['admin']}><MemberCategories /></RoleRoute>} />
@@ -74,12 +89,13 @@ function App() {
           <Route path="administrators" element={<RoleRoute roles={['super_admin']}><AdministratorProvisioning /></RoleRoute>} />
         </Route>
 
-        {/* Member Routes - Protected */}
-        <Route path="/member" element={<ProtectedRoute><MemberLayout /></ProtectedRoute>}>
+        {/* Member Routes - Protected by MemberRoute */}
+        <Route path="/member" element={<MemberRoute><MemberLayout /></MemberRoute>}>
           <Route index element={<Navigate to="/member/dashboard" replace />} />
           <Route path="dashboard" element={<MemberDashboard />} />
           <Route path="profile" element={<MemberProfile />} />
           <Route path="update-details" element={<MemberUpdateDetails />} />
+          <Route path="events" element={<MyEvents />} />
           <Route path="payments" element={<MemberPayments />} />
           <Route path="registration-details" element={<RegistrationDetails />} />
           <Route path="membership-card" element={<MembershipCard />} />

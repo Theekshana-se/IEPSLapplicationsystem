@@ -1,6 +1,8 @@
 const Member = require("../models/Member");
 const Payment = require("../models/Payment");
 
+const DEFAULT_ANNUAL_FEE = 5000;
+
 function parseYear(value) {
   if (!value) {
     return null;
@@ -55,8 +57,76 @@ function getMemberStartYear(member) {
     return legacyYear;
   }
 
+  if (member?.reviewedAt) {
+    return new Date(member.reviewedAt).getFullYear();
+  }
+
   const createdAtYear = member?.createdAt ? new Date(member.createdAt).getFullYear() : null;
   return createdAtYear || new Date().getFullYear();
+}
+
+function getMemberAnnualFee(member) {
+  const categoryFee = Number(member?.category?.annualFee);
+  if (Number.isFinite(categoryFee) && categoryFee > 0) {
+    return categoryFee;
+  }
+
+  const obligationFee = Number(member?.paymentObligation?.amountDue);
+  if (Number.isFinite(obligationFee) && obligationFee > 0) {
+    return obligationFee;
+  }
+
+  return DEFAULT_ANNUAL_FEE;
+}
+
+function computeConsecutiveStreaks(completedYears, targetYear) {
+  const sortedAsc = Array.from(completedYears).sort((a, b) => a - b);
+  if (!sortedAsc.length) {
+    return {
+      consecutivePaidYears: 0,
+      longestConsecutiveStreak: 0,
+      streakFromLatestPaid: 0,
+      streakBroken: false,
+    };
+  }
+
+  let longestConsecutiveStreak = 1;
+  let running = 1;
+  for (let i = 1; i < sortedAsc.length; i += 1) {
+    if (sortedAsc[i] === sortedAsc[i - 1] + 1) {
+      running += 1;
+      if (running > longestConsecutiveStreak) {
+        longestConsecutiveStreak = running;
+      }
+    } else {
+      running = 1;
+    }
+  }
+
+  const latestPaidYear = sortedAsc[sortedAsc.length - 1];
+  let streakFromLatestPaid = 1;
+  let cursor = latestPaidYear - 1;
+  while (completedYears.has(cursor)) {
+    streakFromLatestPaid += 1;
+    cursor -= 1;
+  }
+
+  // If there is at least one completely missed prior year between latestPaidYear and targetYear,
+  // continuity is broken until that gap is cleared.
+  let streakBroken = false;
+  for (let y = latestPaidYear + 1; y < targetYear; y += 1) {
+    if (!completedYears.has(y)) {
+      streakBroken = true;
+      break;
+    }
+  }
+
+  return {
+    consecutivePaidYears: streakBroken ? 0 : streakFromLatestPaid,
+    longestConsecutiveStreak,
+    streakFromLatestPaid,
+    streakBroken,
+  };
 }
 
 function summarizeMemberPayments(member, payments = [], year = new Date().getFullYear()) {
@@ -64,6 +134,14 @@ function summarizeMemberPayments(member, payments = [], year = new Date().getFul
   const pendingYears = new Set();
 
   for (const payment of payments) {
+    // Only annual/renewal payments count toward yearly membership continuity.
+    if (
+      payment.paymentType &&
+      !["annual", "renewal"].includes(payment.paymentType)
+    ) {
+      continue;
+    }
+
     const paymentYear =
       payment.paymentYear ||
       (payment.paidAt ? new Date(payment.paidAt).getFullYear() : null) ||
@@ -81,7 +159,8 @@ function summarizeMemberPayments(member, payments = [], year = new Date().getFul
     }
   }
 
-  for (const [legacyYear, status] of getLegacyPaymentStatusMap(member).entries()) {
+  const legacyMap = getLegacyPaymentStatusMap(member);
+  for (const [legacyYear, status] of legacyMap.entries()) {
     if (status === "completed" && !pendingYears.has(legacyYear)) {
       completedYears.add(legacyYear);
     }
@@ -99,6 +178,58 @@ function summarizeMemberPayments(member, payments = [], year = new Date().getFul
 
   const latestPaidYear =
     completedYears.size > 0 ? Math.max(...Array.from(completedYears.values())) : null;
+  const earliestPaidYear =
+    completedYears.size > 0 ? Math.min(...Array.from(completedYears.values())) : null;
+
+  const isApprovedOrActive = ["approved", "active"].includes(member?.status);
+  const memberStartYear = getMemberStartYear(member);
+  const isLegacy = Boolean(member?.legacyImport?.sourceFile);
+
+  let trackingStartYear = year;
+  if (isApprovedOrActive) {
+    if (isLegacy) {
+      if (earliestPaidYear) {
+        trackingStartYear = Math.min(earliestPaidYear, year);
+      } else {
+        const legacyYears = Array.from(legacyMap.keys());
+        const earliestLegacy = legacyYears.length ? Math.min(...legacyYears) : year;
+        trackingStartYear = Math.max(memberStartYear, Math.min(earliestLegacy, year));
+      }
+    } else {
+      const reviewedOrCreatedYear = member?.reviewedAt
+        ? new Date(member.reviewedAt).getFullYear()
+        : member?.createdAt
+          ? new Date(member.createdAt).getFullYear()
+          : year;
+      trackingStartYear = earliestPaidYear
+        ? Math.min(earliestPaidYear, reviewedOrCreatedYear)
+        : reviewedOrCreatedYear;
+    }
+  } else if (earliestPaidYear) {
+    trackingStartYear = Math.min(earliestPaidYear, year);
+  }
+
+  const unpaidYears = [];
+  const unsettledYears = [];
+  if (isApprovedOrActive || earliestPaidYear || pendingYears.size > 0) {
+    for (let y = trackingStartYear; y <= year; y += 1) {
+      if (!completedYears.has(y)) {
+        unsettledYears.push(y);
+        if (!pendingYears.has(y)) {
+          unpaidYears.push(y);
+        }
+      }
+    }
+  } else {
+    unpaidYears.push(year);
+    unsettledYears.push(year);
+  }
+
+  const priorUnpaidYears = unpaidYears.filter((y) => y < year);
+  const priorUnsettledYears = unsettledYears.filter((y) => y < year);
+  const requiredNextYear = unpaidYears.length > 0 ? unpaidYears[0] : null;
+  const annualFee = getMemberAnnualFee(member);
+  const streaks = computeConsecutiveStreaks(completedYears, year);
 
   return {
     currentYear: year,
@@ -107,14 +238,61 @@ function summarizeMemberPayments(member, payments = [], year = new Date().getFul
     latestPaidYear,
     paidYears: Array.from(completedYears.values()).sort((a, b) => b - a),
     pendingYears: Array.from(pendingYears.values()).sort((a, b) => b - a),
-    expectedFromYear: getMemberStartYear(member),
+    unpaidYears,
+    priorUnpaidYears,
+    priorUnsettledYears,
+    hasPriorArrears: priorUnpaidYears.length > 0,
+    hasPendingPriorArrears:
+      priorUnpaidYears.length === 0 && priorUnsettledYears.length > 0,
+    requiredNextYear,
+    annualFee,
+    totalArrearsAmount: unpaidYears.length * annualFee,
+    priorArrearsAmount: priorUnpaidYears.length * annualFee,
+    expectedFromYear: memberStartYear,
+    trackingStartYear,
+    ...streaks,
+  };
+}
+
+function evaluateMemberStanding(member, summary) {
+  if (!member) {
+    return {
+      isActive: false,
+      effectiveStatus: "non_member",
+      reason: "No membership record found.",
+    };
+  }
+
+  const status = member.status;
+  if (!["active", "approved"].includes(status)) {
+    return {
+      isActive: false,
+      effectiveStatus: status || "pending",
+      reason: `Membership status is currently "${status}".`,
+    };
+  }
+
+  if (summary?.hasPriorArrears) {
+    return {
+      isActive: false,
+      effectiveStatus: "arrears_due",
+      reason: `Unpaid annual dues from ${summary.priorUnpaidYears.join(", ")} must be settled before continuing.`,
+    };
+  }
+
+  return {
+    isActive: true,
+    effectiveStatus: "active",
+    reason: "Active member in good standing.",
   };
 }
 
 async function buildRenewalOverview(year = new Date().getFullYear()) {
   const members = await Member.find({
     status: { $in: ["approved", "active"] },
-  }).lean();
+  })
+    .populate("category", "name prefix annualFee tier requiresConsecutiveYears")
+    .lean();
 
   const payments = await Payment.find({
     paymentType: { $in: ["annual", "renewal"] },
@@ -141,7 +319,7 @@ async function buildRenewalOverview(year = new Date().getFullYear()) {
       year
     );
 
-    if (summary.currentYearStatus === "completed") {
+    if (summary.currentYearStatus === "completed" && !summary.hasPriorArrears) {
       completedCount += 1;
       continue;
     }
@@ -157,6 +335,8 @@ async function buildRenewalOverview(year = new Date().getFullYear()) {
       fullName: member.personalDetails?.fullName,
       email: member.personalDetails?.personalEmail,
       district: member.personalDetails?.district,
+      category: member.category || null,
+      paymentObligation: member.paymentObligation || null,
       currentYearStatus: summary.currentYearStatus,
       latestPaidYear: summary.latestPaidYear,
       paymentSummary: summary,
@@ -181,7 +361,10 @@ async function buildRenewalOverview(year = new Date().getFullYear()) {
 }
 
 module.exports = {
+  DEFAULT_ANNUAL_FEE,
   getLegacyPaymentNoteStatus,
+  getMemberAnnualFee,
+  evaluateMemberStanding,
   summarizeMemberPayments,
   buildRenewalOverview,
 };

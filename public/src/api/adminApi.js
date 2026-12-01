@@ -77,8 +77,21 @@ export const verifyPayment = async (paymentId, data) => {
     return response.data;
 };
 
-export const sendRenewalReminders = async (year) => {
-    const response = await api.post('/admin/payments/send-renewal-reminders', { year });
+export const sendRenewalReminders = async (payloadOrYear) => {
+    const payload = typeof payloadOrYear === 'object' && payloadOrYear !== null
+        ? payloadOrYear
+        : { year: payloadOrYear };
+    const response = await api.post('/admin/payments/send-renewal-reminders', payload);
+    return response.data;
+};
+
+export const setMemberPaymentDeadline = async (memberId, data) => {
+    const response = await api.patch(`/admin/members/${memberId}/payment-deadline`, data);
+    return response.data;
+};
+
+export const sendMemberMessage = async (memberId, data) => {
+    const response = await api.post(`/admin/members/${memberId}/message`, data);
     return response.data;
 };
 
@@ -104,6 +117,16 @@ export const deleteMemberCategory = async (categoryId) => {
 
 export const assignMemberCategory = async (memberId, categoryId) => {
     const response = await api.patch(`/admin/members/${memberId}/category`, { categoryId });
+    return response.data;
+};
+
+export const getCategoryUpgradeRequests = async (status = '') => {
+    const response = await api.get('/admin/category-upgrade-requests', { params: { status } });
+    return response.data;
+};
+
+export const reviewCategoryUpgradeRequest = async (requestId, decision, notes = '') => {
+    const response = await api.patch(`/admin/category-upgrade-requests/${requestId}`, { decision, notes });
     return response.data;
 };
 

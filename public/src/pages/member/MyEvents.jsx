@@ -8,10 +8,7 @@ import {
     Award,
     CheckCircle2,
     Clock3,
-    AlertCircle,
-    ExternalLink,
-    Search,
-    CreditCard
+    XCircle
 } from 'lucide-react';
 
 export default function MyEvents() {
@@ -42,7 +39,7 @@ export default function MyEvents() {
                 <div>
                     <h2 className="text-3xl font-bold text-gray-900">My Events & Certificates</h2>
                     <p className="text-gray-600 mt-1">
-                        Track your registered AGMs, webinars, workshops, and access issued participation certificates.
+                        Track your registered AGMs, webinars, workshops, join requests, and participation certificates.
                     </p>
                 </div>
                 <Link to="/events" className="btn btn-primary self-start">
@@ -84,17 +81,27 @@ export default function MyEvents() {
                                         <span className="bg-primary-50 text-primary-700 text-xs font-semibold px-2.5 py-0.5 rounded-full uppercase">
                                             {evt.eventType ? evt.eventType.replace('_', ' ') : 'Event'}
                                         </span>
+                                        {reg.registrationStatus === 'pending_admin_approval' && (
+                                            <span className="bg-amber-100 text-amber-800 text-xs font-semibold px-2.5 py-0.5 rounded-full">
+                                                Pending Admin Approval
+                                            </span>
+                                        )}
+                                        {reg.registrationStatus === 'rejected' && (
+                                            <span className="bg-red-100 text-red-800 text-xs font-semibold px-2.5 py-0.5 rounded-full">
+                                                Request Declined
+                                            </span>
+                                        )}
                                         {reg.paymentStatus === 'paid' && (
                                             <span className="bg-emerald-100 text-emerald-800 text-xs font-semibold px-2.5 py-0.5 rounded-full">
                                                 Paid
                                             </span>
                                         )}
-                                        {reg.paymentStatus === 'free' && (
+                                        {reg.paymentStatus === 'free' && reg.registrationStatus !== 'pending_admin_approval' && (
                                             <span className="bg-gray-100 text-gray-700 text-xs font-semibold px-2.5 py-0.5 rounded-full">
                                                 Free Pass
                                             </span>
                                         )}
-                                        {reg.paymentStatus === 'pending' && (
+                                        {reg.paymentStatus === 'pending' && reg.registrationStatus === 'pending_payment' && (
                                             <span className="bg-amber-100 text-amber-800 text-xs font-semibold px-2.5 py-0.5 rounded-full">
                                                 Payment Pending
                                             </span>
@@ -109,6 +116,12 @@ export default function MyEvents() {
                                     <h3 className="text-xl font-bold text-gray-900">
                                         {evt.title}
                                     </h3>
+
+                                    {reg.joinRequestDetails?.adminRemarks && (
+                                        <p className="text-xs text-gray-600">
+                                            <strong>Admin Note:</strong> {reg.joinRequestDetails.adminRemarks}
+                                        </p>
+                                    )}
 
                                     <div className="flex flex-wrap items-center gap-4 text-xs text-gray-600">
                                         <div className="flex items-center gap-1.5">
@@ -131,8 +144,15 @@ export default function MyEvents() {
                                 </div>
 
                                 <div className="flex flex-col sm:flex-row items-stretch md:items-center gap-3">
-                                    {/* If Certificate is issued */}
-                                    {reg.certificateIssued && reg.certificateId ? (
+                                    {reg.registrationStatus === 'pending_admin_approval' ? (
+                                        <span className="text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 font-medium flex items-center gap-1">
+                                            <Clock3 className="w-3.5 h-3.5" /> Awaiting Admin Review
+                                        </span>
+                                    ) : reg.registrationStatus === 'rejected' ? (
+                                        <span className="text-xs text-red-700 bg-red-50 px-3 py-1.5 rounded-lg border border-red-200 font-medium flex items-center gap-1">
+                                            <XCircle className="w-3.5 h-3.5" /> Declined
+                                        </span>
+                                    ) : reg.certificateIssued && reg.certificateId ? (
                                         <Link
                                             to={`/certificate/${reg.certificateId}`}
                                             target="_blank"

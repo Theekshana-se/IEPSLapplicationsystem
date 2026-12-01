@@ -53,8 +53,24 @@ const eventRegistrationSchema = new mongoose.Schema({
   },
   registrationStatus: {
     type: String,
-    enum: ['confirmed', 'pending_payment', 'cancelled'],
+    enum: ['confirmed', 'pending_payment', 'pending_admin_approval', 'rejected', 'cancelled'],
     default: 'confirmed'
+  },
+  requestType: {
+    type: String,
+    enum: ['standard', 'non_active_request'],
+    default: 'standard'
+  },
+  joinRequestDetails: {
+    reason: { type: String, trim: true, default: '' },
+    membershipStatusAtRequest: { type: String, trim: true, default: '' },
+    additionalNotes: { type: String, trim: true, default: '' },
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Admin'
+    },
+    reviewedAt: Date,
+    adminRemarks: { type: String, trim: true, default: '' }
   },
   payment: {
     type: mongoose.Schema.Types.ObjectId,

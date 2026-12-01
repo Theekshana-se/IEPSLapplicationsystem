@@ -15,7 +15,8 @@ import {
     UserPlus,
     Calendar,
     Newspaper,
-    ShieldCheck
+    ShieldCheck,
+    ArrowUpCircle
 } from 'lucide-react';
 import logo from '../../assets/IEPSL.png';
 
@@ -37,6 +38,7 @@ export default function AdminLayout() {
         { path: '/admin/payments', icon: CreditCard, label: 'Payments' },
         ...(user.role === 'admin' ? [
             { path: '/admin/categories', icon: Tags, label: 'Member Categories' },
+            { path: '/admin/category-upgrades', icon: ArrowUpCircle, label: 'Category Upgrades' },
             { path: '/admin/profile-updates', icon: ClipboardCheck, label: 'Profile Updates' }
         ] : []),
         { path: '/admin/statistics', icon: BarChart3, label: 'Statistics' },

@@ -141,8 +141,8 @@ export default function PendingRegistrations() {
 
         setActionLoading(true);
         try {
-            await rejectMember(rejectMemberId, rejectionReason);
-            showNotification('Member rejected successfully', 'success');
+            const response = await rejectMember(rejectMemberId, rejectionReason);
+            showNotification(response.message || 'Member rejected and notified.', 'success');
             loadApplications();
             setShowModal(false);
             setShowRejectModal(false);

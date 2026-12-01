@@ -19,6 +19,21 @@ const memberCategorySchema = new mongoose.Schema({
         trim: true,
         default: ''
     },
+    annualFee: {
+        type: Number,
+        default: 5000,
+        min: 0
+    },
+    tier: {
+        type: Number,
+        default: 1,
+        min: 0
+    },
+    requiresConsecutiveYears: {
+        type: Number,
+        default: 0,
+        min: 0
+    },
     isActive: {
         type: Boolean,
         default: true

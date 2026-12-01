@@ -2,9 +2,12 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const Member = require('../models/Member');
 const Admin = require('../models/Admin');
+const Payment = require('../models/Payment');
 const { generateToken } = require('../middleware/authMiddleware');
 const { sendWelcomeEmail, sendPasswordResetEmail } = require('../utils/emailService');
 const { serializeMember } = require('../utils/serializeMember');
+const { summarizeMemberPayments, evaluateMemberStanding } = require('../utils/paymentTracking');
+const { ensureMemberCardShareToken } = require('../utils/cardToken');
 
 const RESET_TOKEN_EXPIRES_MS = 24 * 60 * 60 * 1000;
 
@@ -354,15 +357,32 @@ exports.getMe = async (req, res, next) => {
         let user;
 
         if (req.userType === 'member') {
-            user = await Member.findById(req.user._id);
+            user = await Member.findById(req.user._id).populate(
+                'category',
+                'name prefix description annualFee tier requiresConsecutiveYears isActive'
+            );
         } else {
             user = await Admin.findById(req.user._id);
+        }
+
+        let serializedUser = user;
+        if (req.userType === 'member' && user) {
+            await ensureMemberCardShareToken(user);
+            const payments = await Payment.find({ memberId: user._id }).lean();
+            const serialized = serializeMember(user);
+            const paymentSummary = summarizeMemberPayments(serialized, payments);
+            const standing = evaluateMemberStanding(serialized, paymentSummary);
+            serializedUser = {
+                ...serialized,
+                paymentSummary,
+                standing
+            };
         }
 
         res.status(200).json({
             success: true,
             data: {
-                user: req.userType === 'member' ? serializeMember(user) : user,
+                user: serializedUser,
                 userType: req.userType
             }
         });

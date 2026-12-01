@@ -165,6 +165,26 @@ const memberSchema = new mongoose.Schema({
     default: null
   },
 
+  // Individual payment deadline and reminder tracking
+  paymentObligation: {
+    year: Number,
+    dueDate: Date,
+    amountDue: Number,
+    customMessage: { type: String, trim: true, default: '' },
+    setBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Admin'
+    },
+    setAt: Date
+  },
+
+  // Public shareable membership verification card token
+  cardShareToken: {
+    type: String,
+    unique: true,
+    sparse: true
+  },
+
   // Legacy spreadsheet imports that do not map cleanly to the current flow
   legacyImport: {
     sourceFile: String,

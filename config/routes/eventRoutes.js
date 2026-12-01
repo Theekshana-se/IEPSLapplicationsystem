@@ -2,12 +2,14 @@
 const router = express.Router();
 const eventController = require('../controllers/eventController');
 const { protect, restrictTo, optionalAuth } = require('../middleware/authMiddleware');
-const { uploadSingle, handleUploadError } = require('../middleware/uploadMiddleware');
+const { uploadSingle, uploadFields, handleUploadError } = require('../middleware/uploadMiddleware');
 
 // Public & Member Routes
 router.get('/', optionalAuth, eventController.getEvents);
 router.get('/my-registrations', protect, eventController.getMyRegistrations);
 router.get('/certificate/:certificateId', eventController.getCertificateDetails);
+router.get('/:id/eligibility', optionalAuth, eventController.checkEventEligibility);
+router.post('/:id/eligibility', optionalAuth, eventController.checkEventEligibility);
 router.get('/:id', optionalAuth, eventController.getEventById);
 
 router.post(
@@ -18,12 +20,21 @@ router.post(
     eventController.registerForEvent
 );
 
+router.post(
+    '/:id/request-join',
+    optionalAuth,
+    eventController.requestJoinEvent
+);
+
 // Admin Routes
 router.post(
     '/',
     protect,
     restrictTo('admin', 'super_admin'),
-    uploadSingle('coverImage'),
+    uploadFields([
+        { name: 'coverImage', maxCount: 1 },
+        { name: 'images', maxCount: 10 }
+    ]),
     handleUploadError,
     eventController.createEvent
 );
@@ -32,7 +43,10 @@ router.put(
     '/:id',
     protect,
     restrictTo('admin', 'super_admin'),
-    uploadSingle('coverImage'),
+    uploadFields([
+        { name: 'coverImage', maxCount: 1 },
+        { name: 'images', maxCount: 10 }
+    ]),
     handleUploadError,
     eventController.updateEvent
 );
@@ -56,6 +70,13 @@ router.put(
     protect,
     restrictTo('admin', 'reviewer', 'super_admin'),
     eventController.updateAttendance
+);
+
+router.patch(
+    '/participants/:regId/review-request',
+    protect,
+    restrictTo('admin', 'super_admin'),
+    eventController.reviewEventJoinRequest
 );
 
 router.post(

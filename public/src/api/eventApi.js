@@ -10,6 +10,11 @@ export const getEventById = async (id) => {
     return response.data;
 };
 
+export const checkEventEligibility = async (id, data = {}) => {
+    const response = await api.post(`/events/${id}/eligibility`, data);
+    return response.data;
+};
+
 export const registerForEvent = async (id, data) => {
     let payload = data;
     let headers = {};
@@ -20,6 +25,11 @@ export const registerForEvent = async (id, data) => {
     return response.data;
 };
 
+export const requestJoinEvent = async (id, data) => {
+    const response = await api.post(`/events/${id}/request-join`, data);
+    return response.data;
+};
+
 export const getMyEventRegistrations = async () => {
     const response = await api.get('/events/my-registrations');
     return response.data;
@@ -27,6 +37,14 @@ export const getMyEventRegistrations = async () => {
 
 export const getEventParticipants = async (id, params = {}) => {
     const response = await api.get(`/events/${id}/participants`, { params });
+    return response.data;
+};
+
+export const reviewEventJoinRequest = async (regId, decision, adminRemarks = '') => {
+    const response = await api.patch(`/events/participants/${regId}/review-request`, {
+        decision,
+        adminRemarks
+    });
     return response.data;
 };
 

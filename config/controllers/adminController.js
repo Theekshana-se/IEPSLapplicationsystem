@@ -6,7 +6,8 @@ const Payment = require('../models/Payment');
 const generateMembershipId = require('../utils/generateMembershipId');
 const { sendApprovalEmail, sendRejectionEmail, sendAccountActivationEmail } = require('../utils/emailService');
 const { serializeMember } = require('../utils/serializeMember');
-const { buildRenewalOverview } = require('../utils/paymentTracking');
+const { buildRenewalOverview, summarizeMemberPayments, evaluateMemberStanding } = require('../utils/paymentTracking');
+const { generateCardShareToken, ensureMemberCardShareToken } = require('../utils/cardToken');
 
 const RESET_TOKEN_EXPIRES_MS = 24 * 60 * 60 * 1000;
 
@@ -43,7 +44,6 @@ exports.getPendingRegistrations = async (req, res, next) => {
             submittedAt: { $exists: true }
         };
 
-        // Add search functionality
         if (search) {
             query.$or = [
                 { 'personalDetails.fullName': { $regex: search, $options: 'i' } },
@@ -55,7 +55,7 @@ exports.getPendingRegistrations = async (req, res, next) => {
 
         const total = await Member.countDocuments(query);
         const members = await Member.find(query)
-            .populate('category', 'name description isActive')
+            .populate('category', 'name description prefix annualFee tier requiresConsecutiveYears isActive')
             .sort({ submittedAt: -1 })
             .limit(limit * 1)
             .skip((page - 1) * limit)
@@ -86,12 +86,10 @@ exports.getAllMembers = async (req, res, next) => {
 
         const query = {};
 
-        // Filter by status
         if (status) {
             query.status = status;
         }
 
-        // Add search functionality
         if (search) {
             query.$or = [
                 { 'personalDetails.fullName': { $regex: search, $options: 'i' } },
@@ -106,8 +104,8 @@ exports.getAllMembers = async (req, res, next) => {
             .sort({ createdAt: -1 })
             .limit(limit * 1)
             .skip((page - 1) * limit)
-            .select('personalDetails membershipId status category createdAt registrationProgress')
-            .populate('category', 'name description isActive');
+            .select('personalDetails membershipId status category createdAt registrationProgress paymentObligation cardShareToken reviewedAt')
+            .populate('category', 'name description prefix annualFee tier requiresConsecutiveYears isActive');
 
         res.status(200).json({
             success: true,
@@ -130,7 +128,10 @@ exports.getAllMembers = async (req, res, next) => {
 // @access  Private (Admin)
 exports.getMemberDetails = async (req, res, next) => {
     try {
-        const member = await Member.findById(req.params.id);
+        const member = await Member.findById(req.params.id).populate(
+            'category',
+            'name description prefix annualFee tier requiresConsecutiveYears isActive'
+        );
 
         if (!member) {
             return res.status(404).json({
@@ -139,9 +140,21 @@ exports.getMemberDetails = async (req, res, next) => {
             });
         }
 
+        await ensureMemberCardShareToken(member);
+        const payments = await Payment.find({ memberId: member._id }).lean();
+        const serialized = serializeMember(member);
+        const paymentSummary = summarizeMemberPayments(serialized, payments);
+        const standing = evaluateMemberStanding(serialized, paymentSummary);
+
         res.status(200).json({
             success: true,
-            data: { member: serializeMember(member) }
+            data: {
+                member: {
+                    ...serialized,
+                    paymentSummary,
+                    standing
+                }
+            }
         });
     } catch (error) {
         next(error);
@@ -303,18 +316,26 @@ exports.approveMember = async (req, res, next) => {
             });
         }
 
-        // Check if category is provided in approval request or already set on member
         const targetCategoryId = req.body.category || req.body.categoryId || member.category;
         let targetCategory = null;
 
         if (targetCategoryId) {
             targetCategory = await MemberCategory.findById(targetCategoryId).lean();
             if (targetCategory) {
+                if (targetCategory.requiresConsecutiveYears > 0) {
+                    const payments = await Payment.find({ memberId: member._id }).lean();
+                    const summary = summarizeMemberPayments(member, payments);
+                    if (summary.consecutivePaidYears < targetCategory.requiresConsecutiveYears) {
+                        return res.status(400).json({
+                            success: false,
+                            message: `${targetCategory.name} requires ${targetCategory.requiresConsecutiveYears} continuous years of completed annual payments without gaps (currently ${summary.consecutivePaidYears}).`
+                        });
+                    }
+                }
                 member.category = targetCategory._id;
             }
         }
 
-        // If no category was assigned, default to 'Member' (M)
         if (!member.category) {
             const defaultCategory = await MemberCategory.findOne({ prefix: 'M', isActive: true }).lean();
             if (defaultCategory) {
@@ -323,33 +344,34 @@ exports.approveMember = async (req, res, next) => {
             }
         }
 
-        // Generate membership ID matching the selected category!
         const membershipId = await generateMembershipId(targetCategory || member.category || req.body.prefix);
 
-        // Update member
         member.status = 'active';
         member.membershipId = membershipId;
+        if (!member.cardShareToken) {
+            member.cardShareToken = generateCardShareToken();
+        }
         member.reviewedBy = req.user._id;
         member.reviewedAt = new Date();
         member.reviewNotes = req.body.notes || '';
 
         await member.save();
-        await member.populate('category', 'name description prefix isActive');
+        await member.populate('category', 'name description prefix annualFee tier requiresConsecutiveYears isActive');
 
-        // Send approval email
-        sendApprovalEmail(
-            member.personalDetails.personalEmail,
-            member.personalDetails.nameWithInitials,
-            membershipId
-        ).catch(err => console.error('Error sending approval email:', err));
+        if (isDeliverableMemberEmail(member)) {
+            sendApprovalEmail(
+                member.personalDetails.personalEmail,
+                member.personalDetails.nameWithInitials,
+                membershipId
+            ).catch(err => console.error('Error sending approval email:', err));
+        }
 
-        // Create notification for member
         await Notification.create({
             recipientId: member._id,
             recipientType: 'member',
             type: 'application_approved',
             title: 'Application Approved!',
-            message: `Congratulations! Your membership application has been approved. Your membership ID is ${membershipId}`,
+            message: `Congratulations! Your membership application has been approved. Your membership ID is ${membershipId}.`,
             metadata: { membershipId }
         });
 
@@ -360,7 +382,8 @@ exports.approveMember = async (req, res, next) => {
                 member: {
                     id: member._id,
                     membershipId: member.membershipId,
-                    status: member.status
+                    status: member.status,
+                    cardShareToken: member.cardShareToken
                 }
             }
         });
@@ -374,7 +397,13 @@ exports.approveMember = async (req, res, next) => {
 // @access  Private (Admin - admin, super_admin)
 exports.rejectMember = async (req, res, next) => {
     try {
-        const { reason } = req.body;
+        const trimmedReason = String(req.body.reason || '').trim();
+        if (!trimmedReason) {
+            return res.status(400).json({
+                success: false,
+                message: 'Rejection reason is required'
+            });
+        }
 
         const member = await Member.findById(req.params.id);
 
@@ -392,39 +421,51 @@ exports.rejectMember = async (req, res, next) => {
             });
         }
 
-        // Update member
         member.status = 'rejected';
         member.reviewedBy = req.user._id;
         member.reviewedAt = new Date();
-        member.reviewNotes = reason || '';
+        member.reviewNotes = trimmedReason;
 
         await member.save();
 
-        // Send rejection email
-        sendRejectionEmail(
-            member.personalDetails.personalEmail,
-            member.personalDetails.nameWithInitials,
-            reason
-        ).catch(err => console.error('Error sending rejection email:', err));
+        let emailSent = false;
+        let emailError = '';
+        if (isDeliverableMemberEmail(member)) {
+            try {
+                await sendRejectionEmail(
+                    member.personalDetails.personalEmail,
+                    member.personalDetails.nameWithInitials,
+                    trimmedReason
+                );
+                emailSent = true;
+            } catch (err) {
+                emailError = err.message;
+                console.error('Error sending rejection email:', err);
+            }
+        }
 
-        // Create notification for member
         await Notification.create({
             recipientId: member._id,
             recipientType: 'member',
             type: 'application_rejected',
-            title: 'Application Status Update',
-            message: 'Your membership application has been reviewed. Please check your email for details.',
-            metadata: { reason }
+            title: 'Membership Application Rejected',
+            message: `Your membership application was not approved. Reason: ${trimmedReason}`,
+            metadata: { reason: trimmedReason, emailSent }
         });
 
         res.status(200).json({
             success: true,
-            message: 'Member rejected',
+            message: emailSent
+                ? 'Member rejected and notified via email and dashboard.'
+                : 'Member rejected and notified on dashboard (email delivery skipped or failed).',
             data: {
                 member: {
                     id: member._id,
-                    status: member.status
-                }
+                    status: member.status,
+                    reviewNotes: member.reviewNotes
+                },
+                emailSent,
+                emailError
             }
         });
     } catch (error) {

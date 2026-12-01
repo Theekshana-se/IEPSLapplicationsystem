@@ -2,13 +2,16 @@
 const EventRegistration = require('../models/EventRegistration');
 const Payment = require('../models/Payment');
 const Member = require('../models/Member');
+const Notification = require('../models/Notification');
 const PaymentGatewayService = require('../utils/paymentGatewayService');
 const {
     sendEventRegistrationEmail,
     sendEventCertificateEmail,
-    sendEventPaymentReceiptEmail
+    sendEventPaymentReceiptEmail,
+    sendEventJoinRequestDecisionEmail
 } = require('../utils/emailService');
-const { createStoredFileRecord } = require('../utils/fileStorage');
+const { createStoredFileRecord, normalizeStoredPath } = require('../utils/fileStorage');
+const { summarizeMemberPayments, evaluateMemberStanding } = require('../utils/paymentTracking');
 
 function slugify(text) {
     return text
@@ -20,15 +23,214 @@ function slugify(text) {
         .replace(/--+/g, '-');
 }
 
+function isDeliverableEmail(email) {
+    return Boolean(email && !String(email).toLowerCase().endsWith('@iepsl.local'));
+}
+
+function parseJsonField(value, fallback) {
+    if (value === undefined || value === null) return fallback;
+    if (typeof value !== 'string') return value;
+    try {
+        return JSON.parse(value);
+    } catch {
+        return fallback;
+    }
+}
+
+function serializeEvent(event, { isAdmin = false, currentMemberId = null } = {}) {
+    if (!event) return event;
+    const plain = typeof event.toObject === 'function' ? event.toObject() : { ...event };
+
+    if (plain.coverImage) {
+        plain.coverImage = normalizeStoredPath(plain.coverImage);
+    }
+    if (plain.coverImageDetails?.path) {
+        plain.coverImageDetails = {
+            ...plain.coverImageDetails,
+            path: normalizeStoredPath(plain.coverImageDetails.path)
+        };
+    }
+
+    plain.images = Array.isArray(plain.images)
+        ? plain.images.map(normalizeStoredPath).filter(Boolean)
+        : [];
+
+    if (Array.isArray(plain.imageDetails)) {
+        plain.imageDetails = plain.imageDetails.map((img) => ({
+            ...img,
+            path: normalizeStoredPath(img.path)
+        }));
+    }
+
+    // Ensure coverImage falls back to first gallery image for display convenience
+    if (!plain.coverImage && plain.images.length > 0) {
+        plain.coverImage = plain.images[0];
+    }
+
+    const allowedList = Array.isArray(plain.allowedMembers) ? plain.allowedMembers : [];
+    plain.allowedMembersCount = allowedList.length;
+
+    if (currentMemberId) {
+        plain.isAllowedForCurrentUser = plain.audienceType !== 'selected_members' ||
+            allowedList.some((m) => String(m?._id || m) === String(currentMemberId));
+    }
+
+    if (!isAdmin) {
+        delete plain.allowedMembers;
+    }
+
+    return plain;
+}
+
+async function resolveMemberContext(req, { email = '', membershipId = '' } = {}) {
+    let member = null;
+
+    if (req.user && req.userType === 'member') {
+        member = await Member.findById(req.user._id).populate('category', 'name prefix annualFee');
+    } else {
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        const cleanMembershipId = String(membershipId || '').trim();
+        const orClauses = [];
+        if (cleanEmail) orClauses.push({ 'personalDetails.personalEmail': cleanEmail });
+        if (cleanMembershipId) orClauses.push({ membershipId: new RegExp(`^${cleanMembershipId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+        if (orClauses.length > 0) {
+            member = await Member.findOne({ $or: orClauses }).populate('category', 'name prefix annualFee');
+        }
+    }
+
+    if (!member) {
+        return { member: null, summary: null, standing: null };
+    }
+
+    const payments = await Payment.find({ memberId: member._id }).lean();
+    const summary = summarizeMemberPayments(member, payments);
+    const standing = evaluateMemberStanding(member, summary);
+
+    return { member, summary, standing };
+}
+
+function evaluateEventAccess(event, memberContext) {
+    const audienceType = event.audienceType || 'public';
+    const { member, standing } = memberContext;
+
+    if (audienceType === 'selected_members') {
+        const isSelected = member && Array.isArray(event.allowedMembers) &&
+            event.allowedMembers.some((id) => String(id?._id || id) === String(member._id));
+
+        if (!isSelected) {
+            return {
+                mode: 'restricted',
+                canJoinNormally: false,
+                canRequestJoin: false,
+                restricted: true,
+                isMember: Boolean(member),
+                isActiveMember: Boolean(standing?.isActive),
+                effectiveStatus: standing?.effectiveStatus || (member ? member.status : 'guest'),
+                reason: 'This event is restricted to participants selected by IEPSL administration.'
+            };
+        }
+
+        if (!standing?.isActive) {
+            return {
+                mode: 'non_active_request',
+                canJoinNormally: false,
+                canRequestJoin: true,
+                restricted: false,
+                isMember: true,
+                isActiveMember: false,
+                effectiveStatus: standing?.effectiveStatus || member.status,
+                reason: standing?.reason || 'Your membership is currently not active. Please submit the join request form for admin approval.'
+            };
+        }
+
+        return {
+            mode: 'normal',
+            canJoinNormally: true,
+            canRequestJoin: false,
+            restricted: false,
+            isMember: true,
+            isActiveMember: true,
+            effectiveStatus: 'active',
+            reason: 'You are invited and eligible to register.'
+        };
+    }
+
+    if (audienceType === 'all_members') {
+        if (!member) {
+            return {
+                mode: 'non_active_request',
+                canJoinNormally: false,
+                canRequestJoin: true,
+                restricted: false,
+                isMember: false,
+                isActiveMember: false,
+                effectiveStatus: 'non_member',
+                reason: 'This event is for IEPSL members. Non-active members or unregistered applicants may submit the separate join request form for admin review.'
+            };
+        }
+
+        if (!standing?.isActive) {
+            return {
+                mode: 'non_active_request',
+                canJoinNormally: false,
+                canRequestJoin: true,
+                restricted: false,
+                isMember: true,
+                isActiveMember: false,
+                effectiveStatus: standing.effectiveStatus,
+                reason: standing.reason
+            };
+        }
+
+        return {
+            mode: 'normal',
+            canJoinNormally: true,
+            canRequestJoin: false,
+            restricted: false,
+            isMember: true,
+            isActiveMember: true,
+            effectiveStatus: 'active',
+            reason: 'Active member eligible to register.'
+        };
+    }
+
+    // audienceType === 'public'
+    if (member && !standing?.isActive) {
+        return {
+            mode: 'non_active_request',
+            canJoinNormally: false,
+            canRequestJoin: true,
+            restricted: false,
+            isMember: true,
+            isActiveMember: false,
+            effectiveStatus: standing.effectiveStatus,
+            reason: standing.reason
+        };
+    }
+
+    return {
+        mode: 'normal',
+        canJoinNormally: true,
+        canRequestJoin: true,
+        restricted: false,
+        isMember: Boolean(member),
+        isActiveMember: Boolean(standing?.isActive),
+        effectiveStatus: standing?.effectiveStatus || 'guest',
+        reason: member ? 'Active member eligible to register.' : 'Open registration.'
+    };
+}
+
 // @desc    Get all events
 // @route   GET /api/events
-// @access  Public
+// @access  Public / Optional Auth
 exports.getEvents = async (req, res, next) => {
     try {
         const { eventType, status, search, limit = 50, page = 1 } = req.query;
         const query = {};
+        const isAdmin = req.userType === 'admin';
+        const currentMemberId = req.userType === 'member' ? req.user?._id : null;
 
-        if (req.userType !== 'admin') {
+        if (!isAdmin) {
             query.status = 'published';
         } else if (status) {
             query.status = status;
@@ -47,19 +249,44 @@ exports.getEvents = async (req, res, next) => {
         }
 
         const skip = (Number(page) - 1) * Number(limit);
+        let eventsQuery = Event.find(query)
+            .sort({ startDate: 1 })
+            .skip(skip)
+            .limit(Number(limit));
+
+        if (isAdmin) {
+            eventsQuery = eventsQuery.populate('allowedMembers', 'membershipId personalDetails.nameWithInitials personalDetails.fullName personalDetails.personalEmail status');
+        }
+
         const [events, total] = await Promise.all([
-            Event.find(query)
-                .sort({ startDate: 1 })
-                .skip(skip)
-                .limit(Number(limit))
-                .lean(),
+            eventsQuery.lean(),
             Event.countDocuments(query)
         ]);
+
+        let pendingJoinRequestCounts = new Map();
+        if (isAdmin && events.length > 0) {
+            const counts = await EventRegistration.aggregate([
+                {
+                    $match: {
+                        event: { $in: events.map((e) => e._id) },
+                        registrationStatus: 'pending_admin_approval'
+                    }
+                },
+                { $group: { _id: '$event', count: { $sum: 1 } } }
+            ]);
+            pendingJoinRequestCounts = new Map(counts.map((c) => [String(c._id), c.count]));
+        }
 
         res.status(200).json({
             success: true,
             data: {
-                events,
+                events: events.map((evt) => {
+                    const serialized = serializeEvent(evt, { isAdmin, currentMemberId });
+                    if (isAdmin) {
+                        serialized.pendingJoinRequestsCount = pendingJoinRequestCounts.get(String(evt._id)) || 0;
+                    }
+                    return serialized;
+                }),
                 pagination: {
                     total,
                     page: Number(page),
@@ -74,15 +301,22 @@ exports.getEvents = async (req, res, next) => {
 
 // @desc    Get single event
 // @route   GET /api/events/:id
-// @access  Public
+// @access  Public / Optional Auth
 exports.getEventById = async (req, res, next) => {
     try {
         const identifier = req.params.id;
         const isObjectId = /^[0-9a-fA-F]{24}$/.test(identifier);
+        const isAdmin = req.userType === 'admin';
+        const currentMemberId = req.userType === 'member' ? req.user?._id : null;
 
-        const event = await Event.findOne(
+        let eventQuery = Event.findOne(
             isObjectId ? { _id: identifier } : { slug: identifier }
-        ).lean();
+        );
+        if (isAdmin) {
+            eventQuery = eventQuery.populate('allowedMembers', 'membershipId personalDetails.nameWithInitials personalDetails.fullName personalDetails.personalEmail status');
+        }
+
+        const event = await eventQuery.lean();
 
         if (!event) {
             return res.status(404).json({
@@ -93,7 +327,50 @@ exports.getEventById = async (req, res, next) => {
 
         res.status(200).json({
             success: true,
-            data: event
+            data: serializeEvent(event, { isAdmin, currentMemberId })
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @desc    Check member/visitor eligibility for an event
+// @route   GET / POST /api/events/:id/eligibility
+// @access  Public / Optional Auth
+exports.checkEventEligibility = async (req, res, next) => {
+    try {
+        const identifier = req.params.id;
+        const isObjectId = /^[0-9a-fA-F]{24}$/.test(identifier);
+        const event = await Event.findOne(
+            isObjectId ? { _id: identifier } : { slug: identifier }
+        ).lean();
+
+        if (!event) {
+            return res.status(404).json({ success: false, message: 'Event not found' });
+        }
+
+        const email = req.body?.email || req.query?.email || '';
+        const membershipId = req.body?.membershipId || req.query?.membershipId || '';
+        const memberContext = await resolveMemberContext(req, { email, membershipId });
+        const eligibility = evaluateEventAccess(event, memberContext);
+
+        let existingRegistration = null;
+        const lookupEmail = memberContext.member?.personalDetails?.personalEmail || String(email || '').trim().toLowerCase();
+        if (lookupEmail) {
+            existingRegistration = await EventRegistration.findOne({
+                event: event._id,
+                'participant.email': lookupEmail,
+                registrationStatus: { $nin: ['rejected', 'cancelled'] }
+            }).select('registrationStatus requestType paymentStatus createdAt').lean();
+        }
+
+        res.status(200).json({
+            success: true,
+            data: {
+                ...eligibility,
+                audienceType: event.audienceType || 'public',
+                existingRegistration
+            }
         });
     } catch (error) {
         next(error);
@@ -107,21 +384,38 @@ exports.createEvent = async (req, res, next) => {
     try {
         const data = { ...req.body };
 
-        if (req.file) {
-            const stored = createStoredFileRecord(req.file, 'coverImage');
+        const coverFile = req.files?.coverImage?.[0] || req.file;
+        if (coverFile) {
+            const stored = await createStoredFileRecord(coverFile);
             data.coverImage = stored.path;
             data.coverImageDetails = stored;
+        }
+
+        if (req.files?.images?.length) {
+            const storedGallery = await Promise.all(
+                req.files.images.map((file) => createStoredFileRecord(file))
+            );
+            data.images = storedGallery.map((f) => f.path);
+            data.imageDetails = storedGallery;
         }
 
         if (!data.slug && data.title) {
             data.slug = slugify(data.title) + '-' + Date.now().toString(36);
         }
 
-        if (typeof data.speakers === 'string') {
-            try { data.speakers = JSON.parse(data.speakers); } catch (e) { data.speakers = []; }
-        }
-        if (typeof data.collaborators === 'string') {
-            try { data.collaborators = JSON.parse(data.collaborators); } catch (e) { data.collaborators = []; }
+        data.speakers = parseJsonField(data.speakers, []);
+        data.collaborators = parseJsonField(data.collaborators, []);
+
+        const audienceType = ['public', 'all_members', 'selected_members'].includes(data.audienceType)
+            ? data.audienceType
+            : 'public';
+        data.audienceType = audienceType;
+
+        if (audienceType === 'selected_members') {
+            const parsedAllowed = parseJsonField(data.allowedMembers, []);
+            data.allowedMembers = Array.isArray(parsedAllowed) ? parsedAllowed.filter(Boolean) : [];
+        } else {
+            data.allowedMembers = [];
         }
 
         if (data.isPaid === 'true' || data.isPaid === true) {
@@ -132,6 +426,10 @@ exports.createEvent = async (req, res, next) => {
             data.fee = 0;
         }
 
+        data.certificateAvailable = data.certificateAvailable === undefined
+            ? true
+            : String(data.certificateAvailable) === 'true' || data.certificateAvailable === true;
+
         data.createdBy = req.user._id;
 
         const event = await Event.create(data);
@@ -139,7 +437,7 @@ exports.createEvent = async (req, res, next) => {
         res.status(201).json({
             success: true,
             message: 'Event created successfully',
-            data: event
+            data: serializeEvent(event, { isAdmin: true })
         });
     } catch (error) {
         next(error);
@@ -151,42 +449,91 @@ exports.createEvent = async (req, res, next) => {
 // @access  Private (Admin)
 exports.updateEvent = async (req, res, next) => {
     try {
-        const data = { ...req.body };
-
-        if (req.file) {
-            const stored = createStoredFileRecord(req.file, 'coverImage');
-            data.coverImage = stored.path;
-            data.coverImageDetails = stored;
-        }
-
-        if (typeof data.speakers === 'string') {
-            try { data.speakers = JSON.parse(data.speakers); } catch (e) { /* keep */ }
-        }
-        if (typeof data.collaborators === 'string') {
-            try { data.collaborators = JSON.parse(data.collaborators); } catch (e) { /* keep */ }
-        }
-
-        if (data.isPaid !== undefined) {
-            data.isPaid = String(data.isPaid) === 'true';
-            if (!data.isPaid) data.fee = 0;
-        }
-
-        const event = await Event.findByIdAndUpdate(req.params.id, data, {
-            new: true,
-            runValidators: true
-        });
-
-        if (!event) {
+        const existingEvent = await Event.findById(req.params.id);
+        if (!existingEvent) {
             return res.status(404).json({
                 success: false,
                 message: 'Event not found'
             });
         }
 
+        const data = { ...req.body };
+
+        const coverFile = req.files?.coverImage?.[0] || req.file;
+        if (coverFile) {
+            const stored = await createStoredFileRecord(coverFile);
+            data.coverImage = stored.path;
+            data.coverImageDetails = stored;
+        } else if (data.removeCoverImage === 'true' || data.removeCoverImage === true) {
+            data.coverImage = '';
+            data.coverImageDetails = null;
+        }
+
+        // Preserve retained existing images and append newly uploaded images
+        let retainedImages = existingEvent.images || [];
+        let retainedDetails = existingEvent.imageDetails || [];
+        if (data.existingImages !== undefined) {
+            const parsedExisting = parseJsonField(data.existingImages, []);
+            const retainedSet = new Set(Array.isArray(parsedExisting) ? parsedExisting.map(normalizeStoredPath) : []);
+            retainedImages = (existingEvent.images || [])
+                .map(normalizeStoredPath)
+                .filter((p) => retainedSet.has(p));
+            retainedDetails = (existingEvent.imageDetails || []).filter((d) =>
+                retainedSet.has(normalizeStoredPath(d.path))
+            );
+        }
+
+        if (req.files?.images?.length) {
+            const uploadedGallery = await Promise.all(
+                req.files.images.map((file) => createStoredFileRecord(file))
+            );
+            data.images = [...retainedImages, ...uploadedGallery.map((f) => f.path)];
+            data.imageDetails = [...retainedDetails, ...uploadedGallery];
+        } else if (data.existingImages !== undefined) {
+            data.images = retainedImages;
+            data.imageDetails = retainedDetails;
+        }
+
+        if (typeof data.speakers === 'string') {
+            data.speakers = parseJsonField(data.speakers, existingEvent.speakers);
+        }
+        if (typeof data.collaborators === 'string') {
+            data.collaborators = parseJsonField(data.collaborators, existingEvent.collaborators);
+        }
+
+        if (data.audienceType !== undefined) {
+            data.audienceType = ['public', 'all_members', 'selected_members'].includes(data.audienceType)
+                ? data.audienceType
+                : 'public';
+            if (data.audienceType === 'selected_members') {
+                const parsedAllowed = parseJsonField(data.allowedMembers, []);
+                data.allowedMembers = Array.isArray(parsedAllowed) ? parsedAllowed.filter(Boolean) : [];
+            } else {
+                data.allowedMembers = [];
+            }
+        }
+
+        if (data.isPaid !== undefined) {
+            data.isPaid = String(data.isPaid) === 'true' || data.isPaid === true;
+            if (!data.isPaid) data.fee = 0;
+        }
+
+        if (data.certificateAvailable !== undefined) {
+            data.certificateAvailable = String(data.certificateAvailable) === 'true' || data.certificateAvailable === true;
+        }
+
+        delete data.existingImages;
+        delete data.removeCoverImage;
+
+        const event = await Event.findByIdAndUpdate(req.params.id, data, {
+            new: true,
+            runValidators: true
+        }).populate('allowedMembers', 'membershipId personalDetails.nameWithInitials personalDetails.fullName personalDetails.personalEmail status');
+
         res.status(200).json({
             success: true,
             message: 'Event updated successfully',
-            data: event
+            data: serializeEvent(event, { isAdmin: true })
         });
     } catch (error) {
         next(error);
@@ -218,7 +565,7 @@ exports.deleteEvent = async (req, res, next) => {
     }
 };
 
-// @desc    Register for an event (Public & Member)
+// @desc    Register normally for an event (Active Members & Public Visitors for open events)
 // @route   POST /api/events/:id/register
 // @access  Public / Optional Auth
 exports.registerForEvent = async (req, res, next) => {
@@ -261,6 +608,7 @@ exports.registerForEvent = async (req, res, next) => {
             nicNumber,
             organization,
             designation,
+            membershipId: bodyMembershipId,
             paymentMethod = 'none',
             cardDetails
         } = req.body;
@@ -273,6 +621,30 @@ exports.registerForEvent = async (req, res, next) => {
         }
 
         const cleanEmail = email.trim().toLowerCase();
+        const memberContext = await resolveMemberContext(req, {
+            email: cleanEmail,
+            membershipId: bodyMembershipId
+        });
+        const access = evaluateEventAccess(event, memberContext);
+
+        if (access.restricted) {
+            return res.status(403).json({
+                success: false,
+                message: access.reason,
+                data: { mode: access.mode }
+            });
+        }
+
+        if (!access.canJoinNormally) {
+            return res.status(403).json({
+                success: false,
+                message: `${access.reason} Please submit the Non-Active Member Join Request form for admin approval.`,
+                data: {
+                    mode: 'non_active_request',
+                    effectiveStatus: access.effectiveStatus
+                }
+            });
+        }
 
         const existing = await EventRegistration.findOne({
             event: eventId,
@@ -280,30 +652,18 @@ exports.registerForEvent = async (req, res, next) => {
         });
 
         if (existing) {
-            return res.status(409).json({
-                success: false,
-                message: 'You have already registered for this event with this email address.'
-            });
-        }
-
-        let member = null;
-        let isMember = false;
-        let membershipId = '';
-
-        if (req.user && req.userType === 'member') {
-            member = req.user;
-            isMember = true;
-            membershipId = req.user.membershipId || '';
-        } else {
-            const foundMember = await Member.findOne({
-                'personalDetails.personalEmail': cleanEmail
-            });
-            if (foundMember) {
-                member = foundMember;
-                isMember = true;
-                membershipId = foundMember.membershipId || '';
+            if (!['rejected', 'cancelled'].includes(existing.registrationStatus)) {
+                return res.status(409).json({
+                    success: false,
+                    message: 'You have already registered for this event with this email address.'
+                });
             }
+            await EventRegistration.deleteOne({ _id: existing._id });
         }
+
+        const member = memberContext.member;
+        const isMember = Boolean(member);
+        const membershipId = member?.membershipId || '';
 
         const registrationData = {
             event: event._id,
@@ -319,6 +679,7 @@ exports.registerForEvent = async (req, res, next) => {
                 membershipId
             },
             registrationStatus: 'confirmed',
+            requestType: 'standard',
             paymentStatus: event.isPaid ? 'pending' : 'free',
             paymentMethod: event.isPaid ? paymentMethod : 'none',
             amountPaid: 0,
@@ -365,19 +726,20 @@ exports.registerForEvent = async (req, res, next) => {
                 registrationData.amountPaid = event.fee;
                 registrationData.registrationStatus = 'confirmed';
 
-                sendEventPaymentReceiptEmail(cleanEmail, {
-                    participantName: fullName,
-                    eventTitle: event.title,
-                    amount: event.fee,
-                    transactionId: gatewayResult.transactionId,
-                    receiptNumber: gatewayResult.receiptNumber
-                }).catch(err => console.error('Error sending receipt email:', err));
-
+                if (isDeliverableEmail(cleanEmail)) {
+                    sendEventPaymentReceiptEmail(cleanEmail, {
+                        participantName: fullName,
+                        eventTitle: event.title,
+                        amount: event.fee,
+                        transactionId: gatewayResult.transactionId,
+                        receiptNumber: gatewayResult.receiptNumber
+                    }).catch(err => console.error('Error sending receipt email:', err));
+                }
             } else if (paymentMethod === 'bank_transfer') {
                 let proofPath = '';
                 let proofDetails = null;
                 if (req.file) {
-                    const stored = createStoredFileRecord(req.file, 'paymentProof');
+                    const stored = await createStoredFileRecord(req.file);
                     proofPath = stored.path;
                     proofDetails = stored;
                 }
@@ -393,8 +755,9 @@ exports.registerForEvent = async (req, res, next) => {
                     paymentMethod: 'bank_transfer',
                     paymentStatus: 'pending',
                     paymentProof: proofPath,
-                    paymentProofDetails: proofDetails,
-                    source: member ? 'member' : 'admin'
+                    paymentProofDetails: proofDetails || undefined,
+                    source: member ? 'member' : 'admin',
+                    submittedByMember: Boolean(member)
                 });
 
                 registrationData.payment = paymentRecord._id;
@@ -413,16 +776,18 @@ exports.registerForEvent = async (req, res, next) => {
         event.registeredCount = (event.registeredCount || 0) + 1;
         await event.save();
 
-        sendEventRegistrationEmail(cleanEmail, {
-            participantName: fullName,
-            eventTitle: event.title,
-            eventType: event.eventType,
-            startDate: event.startDate,
-            venueOrLink: event.venueOrLink,
-            isPaid: event.isPaid,
-            fee: event.fee,
-            registrationStatus: registration.registrationStatus
-        }).catch(err => console.error('Error sending event registration email:', err));
+        if (isDeliverableEmail(cleanEmail)) {
+            sendEventRegistrationEmail(cleanEmail, {
+                participantName: fullName,
+                eventTitle: event.title,
+                eventType: event.eventType,
+                startDate: event.startDate,
+                venueOrLink: event.venueOrLink,
+                isPaid: event.isPaid,
+                fee: event.fee,
+                registrationStatus: registration.registrationStatus
+            }).catch(err => console.error('Error sending event registration email:', err));
+        }
 
         res.status(201).json({
             success: true,
@@ -437,6 +802,232 @@ exports.registerForEvent = async (req, res, next) => {
                 paymentStatus: registration.paymentStatus,
                 receiptNumber: paymentRecord?.receiptNumber
             }
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @desc    Separate event join request form for non-active members (handled by Admin)
+// @route   POST /api/events/:id/request-join
+// @access  Public / Optional Auth
+exports.requestJoinEvent = async (req, res, next) => {
+    try {
+        const event = await Event.findById(req.params.id);
+        if (!event) {
+            return res.status(404).json({ success: false, message: 'Event not found' });
+        }
+        if (event.status !== 'published') {
+            return res.status(400).json({ success: false, message: 'Requests are closed for this event.' });
+        }
+
+        const {
+            fullName,
+            email,
+            phone,
+            nicNumber,
+            organization,
+            designation,
+            membershipId: bodyMembershipId,
+            reason,
+            additionalNotes = ''
+        } = req.body;
+
+        if (!fullName || !email || !phone) {
+            return res.status(400).json({
+                success: false,
+                message: 'Full name, email, and contact number are required.'
+            });
+        }
+        if (!String(reason || '').trim()) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please provide a reason or note for the administrator.'
+            });
+        }
+
+        const cleanEmail = email.trim().toLowerCase();
+        const memberContext = await resolveMemberContext(req, {
+            email: cleanEmail,
+            membershipId: bodyMembershipId
+        });
+        const access = evaluateEventAccess(event, memberContext);
+
+        if (access.restricted) {
+            return res.status(403).json({
+                success: false,
+                message: access.reason
+            });
+        }
+
+        const existing = await EventRegistration.findOne({
+            event: event._id,
+            'participant.email': cleanEmail
+        });
+        if (existing) {
+            if (!['rejected', 'cancelled'].includes(existing.registrationStatus)) {
+                return res.status(409).json({
+                    success: false,
+                    message: 'A registration or join request with this email already exists for this event.'
+                });
+            }
+            await EventRegistration.deleteOne({ _id: existing._id });
+        }
+
+        const member = memberContext.member;
+        const registration = await EventRegistration.create({
+            event: event._id,
+            member: member ? member._id : null,
+            participant: {
+                fullName: fullName.trim(),
+                email: cleanEmail,
+                phone: phone.trim(),
+                nicNumber: nicNumber || '',
+                organization: organization || '',
+                designation: designation || '',
+                isMember: Boolean(member),
+                membershipId: member?.membershipId || bodyMembershipId || ''
+            },
+            registrationStatus: 'pending_admin_approval',
+            requestType: 'non_active_request',
+            paymentStatus: event.isPaid ? 'pending' : 'free',
+            paymentMethod: 'none',
+            amountPaid: 0,
+            attendance: 'registered',
+            joinRequestDetails: {
+                reason: String(reason).trim(),
+                membershipStatusAtRequest: access.effectiveStatus || 'non_active',
+                additionalNotes: String(additionalNotes || '').trim()
+            }
+        });
+
+        await Notification.create({
+            recipientType: 'admin',
+            type: 'event_join_requested',
+            title: 'Non-Active Member Event Join Request',
+            message: `${fullName} (${access.effectiveStatus}) requested admin approval to join "${event.title}". Reason: ${String(reason).trim()}`,
+            metadata: {
+                eventId: event._id,
+                registrationId: registration._id,
+                memberId: member?._id || null
+            }
+        });
+
+        if (isDeliverableEmail(cleanEmail)) {
+            sendEventRegistrationEmail(cleanEmail, {
+                participantName: fullName,
+                eventTitle: event.title,
+                eventType: event.eventType,
+                startDate: event.startDate,
+                venueOrLink: event.venueOrLink,
+                isPaid: event.isPaid,
+                fee: event.fee,
+                registrationStatus: 'pending_admin_approval'
+            }).catch((err) => console.error('Error sending join request ack email:', err));
+        }
+
+        res.status(201).json({
+            success: true,
+            message: 'Your join request has been sent to the administrator for review.',
+            data: {
+                registrationId: registration._id,
+                eventTitle: event.title,
+                registrationStatus: registration.registrationStatus,
+                requestType: registration.requestType
+            }
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @desc    Admin approves or declines a non-active member's event join request
+// @route   PATCH /api/events/participants/:regId/review-request
+// @access  Private (Admin)
+exports.reviewEventJoinRequest = async (req, res, next) => {
+    try {
+        const { decision, adminRemarks = '' } = req.body;
+        if (!['approved', 'rejected'].includes(decision)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Decision must be approved or rejected.'
+            });
+        }
+
+        const registration = await EventRegistration.findById(req.params.regId).populate('event');
+        if (!registration) {
+            return res.status(404).json({ success: false, message: 'Join request not found.' });
+        }
+        if (registration.registrationStatus !== 'pending_admin_approval') {
+            return res.status(400).json({ success: false, message: 'This join request has already been reviewed.' });
+        }
+
+        const event = registration.event;
+        if (!event) {
+            return res.status(404).json({ success: false, message: 'Associated event not found.' });
+        }
+
+        const cleanRemarks = String(adminRemarks || '').trim();
+
+        if (decision === 'approved') {
+            if (event.maxParticipants > 0 && event.registeredCount >= event.maxParticipants) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Cannot approve: this event has reached maximum capacity.'
+                });
+            }
+
+            registration.registrationStatus = event.isPaid ? 'pending_payment' : 'confirmed';
+            event.registeredCount = (event.registeredCount || 0) + 1;
+            await event.save();
+        } else {
+            registration.registrationStatus = 'rejected';
+        }
+
+        registration.joinRequestDetails = {
+            ...(registration.joinRequestDetails || {}),
+            reviewedBy: req.user._id,
+            reviewedAt: new Date(),
+            adminRemarks: cleanRemarks
+        };
+        await registration.save();
+
+        if (registration.member) {
+            await Notification.create({
+                recipientId: registration.member,
+                recipientType: 'member',
+                type: decision === 'approved' ? 'event_join_approved' : 'event_join_rejected',
+                title: decision === 'approved'
+                    ? `Event Request Approved: ${event.title}`
+                    : `Event Request Declined: ${event.title}`,
+                message: decision === 'approved'
+                    ? `Your request to join "${event.title}" has been approved by administration.${cleanRemarks ? ` Note: ${cleanRemarks}` : ''}`
+                    : `Your request to join "${event.title}" was declined.${cleanRemarks ? ` Reason: ${cleanRemarks}` : ''}`,
+                metadata: {
+                    eventId: event._id,
+                    registrationId: registration._id,
+                    adminRemarks: cleanRemarks
+                }
+            });
+        }
+
+        if (isDeliverableEmail(registration.participant?.email)) {
+            sendEventJoinRequestDecisionEmail(registration.participant.email, {
+                participantName: registration.participant.fullName,
+                eventTitle: event.title,
+                decision,
+                isPaid: event.isPaid,
+                fee: event.fee,
+                adminRemarks: cleanRemarks
+            }).catch((err) => console.error('Error sending event join decision email:', err));
+        }
+
+        res.status(200).json({
+            success: true,
+            message: decision === 'approved'
+                ? 'Join request approved and participant enrolled.'
+                : 'Join request declined.',
+            data: registration
         });
     } catch (error) {
         next(error);
@@ -473,11 +1064,12 @@ exports.getMyRegistrations = async (req, res, next) => {
 // @access  Private (Admin)
 exports.getEventParticipants = async (req, res, next) => {
     try {
-        const { search, attendance, paymentStatus } = req.query;
+        const { search, attendance, paymentStatus, registrationStatus } = req.query;
         const query = { event: req.params.id };
 
         if (attendance && attendance !== 'all') query.attendance = attendance;
         if (paymentStatus && paymentStatus !== 'all') query.paymentStatus = paymentStatus;
+        if (registrationStatus && registrationStatus !== 'all') query.registrationStatus = registrationStatus;
 
         if (search) {
             query['$or'] = [
@@ -567,12 +1159,14 @@ exports.issueCertificate = async (req, res, next) => {
         const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
         const certificateUrl = frontendUrl + '/certificate/' + registration.certificateId;
 
-        sendEventCertificateEmail(registration.participant.email, {
-            participantName: registration.participant.fullName,
-            eventTitle: registration.event.title,
-            certificateId: registration.certificateId,
-            certificateUrl
-        }).catch(err => console.error('Error sending certificate email:', err));
+        if (isDeliverableEmail(registration.participant.email)) {
+            sendEventCertificateEmail(registration.participant.email, {
+                participantName: registration.participant.fullName,
+                eventTitle: registration.event.title,
+                certificateId: registration.certificateId,
+                certificateUrl
+            }).catch(err => console.error('Error sending certificate email:', err));
+        }
 
         res.status(200).json({
             success: true,
@@ -618,12 +1212,14 @@ exports.issueBulkCertificates = async (req, res, next) => {
             issuedCount++;
 
             const certUrl = frontendUrl + '/certificate/' + reg.certificateId;
-            sendEventCertificateEmail(reg.participant.email, {
-                participantName: reg.participant.fullName,
-                eventTitle: event.title,
-                certificateId: reg.certificateId,
-                certificateUrl: certUrl
-            }).catch(e => console.error(e));
+            if (isDeliverableEmail(reg.participant.email)) {
+                sendEventCertificateEmail(reg.participant.email, {
+                    participantName: reg.participant.fullName,
+                    eventTitle: event.title,
+                    certificateId: reg.certificateId,
+                    certificateUrl: certUrl
+                }).catch(e => console.error(e));
+            }
         }
 
         res.status(200).json({

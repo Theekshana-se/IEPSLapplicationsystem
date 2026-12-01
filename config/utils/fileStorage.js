@@ -23,10 +23,15 @@ function getFolderForField(fieldName) {
       return "payment-proofs";
     case "coverImage":
     case "eventCover":
+    case "images":
+    case "eventImage":
+    case "eventImages":
       return "event-images";
     case "newsCover":
     case "newsImage":
       return "news-images";
+    case "supportingDocuments":
+      return "documents";
     default:
       return "documents";
   }
@@ -109,6 +114,7 @@ function toPublicContentPath(filePath) {
 }
 
 function buildStoredFileRecord(file, overrides = {}) {
+  const extra = overrides && typeof overrides === "object" ? overrides : {};
   return {
     path: file.path ? toPublicContentPath(file.path) : "",
     originalName: file.originalname,
@@ -121,16 +127,16 @@ function buildStoredFileRecord(file, overrides = {}) {
     resourceType: file.mimetype?.startsWith("image/") ? "image" : "raw",
     format: path.extname(file.originalname).replace(/^\./, "").toLowerCase(),
     uploadedAt: new Date(),
-    ...overrides,
+    ...extra,
   };
 }
 
-async function createStoredFileRecord(file) {
+async function createStoredFileRecord(file, overrides = {}) {
   if (!file) {
     return null;
   }
 
-  return buildStoredFileRecord(file);
+  return buildStoredFileRecord(file, overrides);
 }
 
 function normalizeDocumentCollection(documents = {}, documentDetails = {}) {

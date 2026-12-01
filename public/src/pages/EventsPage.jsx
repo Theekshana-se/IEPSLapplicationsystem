@@ -1,20 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { getEvents } from '../api/eventApi';
+import { getAssetUrl } from '../utils/helpers';
 import {
     Calendar,
     MapPin,
-    Users,
     Award,
-    Tag,
     Clock,
     Search,
     ChevronRight,
-    ArrowRight,
     Sparkles,
-    CheckCircle2,
     Video,
-    Briefcase
+    Shield,
+    Image as ImageIcon
 } from 'lucide-react';
 import logo from '../assets/IEPSL.png';
 
@@ -82,9 +80,14 @@ export default function EventsPage() {
         }
     };
 
+    const getAudienceLabel = (audienceType) => {
+        if (audienceType === 'all_members') return 'Members Only';
+        if (audienceType === 'selected_members') return 'Selected Members';
+        return 'Open to All';
+    };
+
     return (
         <div className="min-h-screen bg-gray-50 flex flex-col">
-            {/* Header */}
             <header className="bg-white border-b border-gray-200 sticky top-0 z-40 shadow-sm">
                 <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
                     <Link to="/" className="flex items-center gap-3">
@@ -106,7 +109,6 @@ export default function EventsPage() {
                 </div>
             </header>
 
-            {/* Hero Section */}
             <div className="bg-gradient-to-r from-primary-900 via-primary-800 to-teal-800 text-white py-14 px-6">
                 <div className="max-w-6xl mx-auto text-center space-y-4">
                     <div className="inline-flex items-center gap-2 bg-white/10 backdrop-blur-md px-4 py-1.5 rounded-full text-xs font-semibold tracking-wide text-primary-100 uppercase border border-white/20">
@@ -121,11 +123,8 @@ export default function EventsPage() {
                 </div>
             </div>
 
-            {/* Content Body */}
             <main className="max-w-7xl mx-auto px-6 py-10 flex-1 w-full space-y-8">
-                {/* Search & Tabs */}
                 <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
-                    {/* Tabs */}
                     <div className="flex flex-wrap gap-2 w-full md:w-auto">
                         {typeTabs.map((tab) => (
                             <button
@@ -142,7 +141,6 @@ export default function EventsPage() {
                         ))}
                     </div>
 
-                    {/* Search */}
                     <div className="relative w-full md:w-72">
                         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
                         <input
@@ -155,7 +153,6 @@ export default function EventsPage() {
                     </div>
                 </div>
 
-                {/* Events Grid */}
                 {loading ? (
                     <div className="flex items-center justify-center py-24">
                         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
@@ -170,80 +167,106 @@ export default function EventsPage() {
                     </div>
                 ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                        {events.map((event) => (
-                            <div
-                                key={event._id}
-                                className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between group"
-                            >
-                                <div className="p-6 space-y-4">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider border ${getBadgeStyle(event.eventType)}`}>
-                                            {getTypeLabel(event.eventType)}
-                                        </span>
-                                        {event.isPaid ? (
-                                            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                                                LKR {event.fee?.toLocaleString()}
-                                            </span>
-                                        ) : (
-                                            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                                Free
-                                            </span>
-                                        )}
-                                    </div>
-
+                        {events.map((event) => {
+                            const imageCount = (event.images?.length || 0) + (event.coverImage && !event.images?.includes(event.coverImage) ? 1 : 0);
+                            return (
+                                <div
+                                    key={event._id}
+                                    className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col justify-between group"
+                                >
                                     <div>
-                                        <h3 className="text-lg font-bold text-gray-900 group-hover:text-primary-600 transition-colors line-clamp-2">
-                                            {event.title}
-                                        </h3>
-                                        <p className="text-gray-600 text-xs mt-2 line-clamp-3 leading-relaxed">
-                                            {event.description}
-                                        </p>
-                                    </div>
-
-                                    <div className="space-y-2 pt-2 border-t border-gray-100 text-xs text-gray-600">
-                                        <div className="flex items-center gap-2">
-                                            <Calendar className="w-4 h-4 text-gray-400 shrink-0" />
-                                            <span>{new Date(event.startDate).toLocaleDateString(undefined, {
-                                                weekday: 'short',
-                                                year: 'numeric',
-                                                month: 'short',
-                                                day: 'numeric'
-                                            })}</span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <Clock className="w-4 h-4 text-gray-400 shrink-0" />
-                                            <span>{new Date(event.startDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            {event.locationType === 'online' ? (
-                                                <Video className="w-4 h-4 text-gray-400 shrink-0" />
-                                            ) : (
-                                                <MapPin className="w-4 h-4 text-gray-400 shrink-0" />
-                                            )}
-                                            <span className="capitalize">{event.locationType === 'online' ? 'Online (Virtual)' : event.venueOrLink || 'In-Person Venue'}</span>
-                                        </div>
-                                        {event.certificateAvailable && (
-                                            <div className="flex items-center gap-2 text-teal-700 font-medium pt-1">
-                                                <Award className="w-4 h-4 shrink-0" />
-                                                <span>Participation Certificate Included</span>
+                                        {event.coverImage && (
+                                            <div className="relative h-48 w-full overflow-hidden bg-gray-100">
+                                                <img
+                                                    src={getAssetUrl(event.coverImage)}
+                                                    alt={event.title}
+                                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                                />
+                                                {imageCount > 1 && (
+                                                    <span className="absolute bottom-2 right-2 bg-black/70 text-white text-[11px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
+                                                        <ImageIcon className="w-3 h-3" /> {imageCount} photos
+                                                    </span>
+                                                )}
                                             </div>
                                         )}
+
+                                        <div className="p-6 space-y-4">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider border ${getBadgeStyle(event.eventType)}`}>
+                                                    {getTypeLabel(event.eventType)}
+                                                </span>
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                                                        <Shield className="w-3 h-3" />
+                                                        {getAudienceLabel(event.audienceType)}
+                                                    </span>
+                                                    {event.isPaid ? (
+                                                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                                            LKR {event.fee?.toLocaleString()}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                                            Free
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div>
+                                                <h3 className="text-lg font-bold text-gray-900 group-hover:text-primary-600 transition-colors line-clamp-2">
+                                                    {event.title}
+                                                </h3>
+                                                <p className="text-gray-600 text-xs mt-2 line-clamp-3 leading-relaxed">
+                                                    {event.description}
+                                                </p>
+                                            </div>
+
+                                            <div className="space-y-2 pt-2 border-t border-gray-100 text-xs text-gray-600">
+                                                <div className="flex items-center gap-2">
+                                                    <Calendar className="w-4 h-4 text-gray-400 shrink-0" />
+                                                    <span>{new Date(event.startDate).toLocaleDateString(undefined, {
+                                                        weekday: 'short',
+                                                        year: 'numeric',
+                                                        month: 'short',
+                                                        day: 'numeric'
+                                                    })}</span>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <Clock className="w-4 h-4 text-gray-400 shrink-0" />
+                                                    <span>{new Date(event.startDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    {event.locationType === 'online' ? (
+                                                        <Video className="w-4 h-4 text-gray-400 shrink-0" />
+                                                    ) : (
+                                                        <MapPin className="w-4 h-4 text-gray-400 shrink-0" />
+                                                    )}
+                                                    <span className="capitalize">{event.locationType === 'online' ? 'Online (Virtual)' : event.venueOrLink || 'In-Person Venue'}</span>
+                                                </div>
+                                                {event.certificateAvailable && (
+                                                    <div className="flex items-center gap-2 text-teal-700 font-medium pt-1">
+                                                        <Award className="w-4 h-4 shrink-0" />
+                                                        <span>Participation Certificate Included</span>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between">
+                                        <span className="text-xs text-gray-500 font-medium">
+                                            {event.maxParticipants > 0 ? 'Limited seats' : 'Open registration'}
+                                        </span>
+                                        <Link
+                                            to={`/events/${event._id}`}
+                                            className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 group-hover:text-primary-700 group-hover:translate-x-0.5 transition-all"
+                                        >
+                                            View & Register <ChevronRight className="w-4 h-4" />
+                                        </Link>
                                     </div>
                                 </div>
-
-                                <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between">
-                                    <span className="text-xs text-gray-500 font-medium">
-                                        {event.maxParticipants > 0 ? `Limited seats` : `Open registration`}
-                                    </span>
-                                    <Link
-                                        to={`/events/${event._id}`}
-                                        className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 group-hover:text-primary-700 group-hover:translate-x-0.5 transition-all"
-                                    >
-                                        Register Now <ChevronRight className="w-4 h-4" />
-                                    </Link>
-                                </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </main>

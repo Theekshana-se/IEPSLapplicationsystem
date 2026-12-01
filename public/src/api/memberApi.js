@@ -45,6 +45,32 @@ export const submitMemberPayment = async (formData) => {
     return response.data;
 };
 
+export const completeMemberGatewayPayment = async (data) => {
+    const response = await api.post('/member/payments/gateway/complete', data);
+    return response.data;
+};
+
+export const getMyCardShare = async () => {
+    const response = await api.get('/member/card-share');
+    return response.data;
+};
+
+export const verifyPublicMemberCard = async (identifier) => {
+    const response = await api.get(`/members/verify/${encodeURIComponent(identifier)}`);
+    return response.data;
+};
+
+export const getMyCategoryUpgradeRequests = async () => {
+    const response = await api.get('/member/category-upgrade-requests');
+    return response.data;
+};
+
+export const submitCategoryUpgradeRequest = async (formData) => {
+    const headers = formData instanceof FormData ? { 'Content-Type': 'multipart/form-data' } : {};
+    const response = await api.post('/member/category-upgrade-requests', formData, { headers });
+    return response.data;
+};
+
 export const getMyProfileUpdateRequests = async () => {
     const response = await api.get('/member/profile-update-requests');
     return response.data;

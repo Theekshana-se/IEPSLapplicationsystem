@@ -15,6 +15,7 @@ import AllMembers from './pages/admin/AllMembers';
 import Statistics from './pages/admin/Statistics';
 import PaymentManagement from './pages/admin/PaymentManagement';
 import MemberCategories from './pages/admin/MemberCategories';
+import CategoryUpgradeRequests from './pages/admin/CategoryUpgradeRequests';
 import ProfileUpdateRequests from './pages/admin/ProfileUpdateRequests';
 import AdministratorProvisioning from './pages/admin/AdministratorProvisioning';
 import EventManagement from './pages/admin/EventManagement';
@@ -40,6 +41,7 @@ import EventDetailPage from './pages/EventDetailPage';
 import CertificateView from './pages/CertificateView';
 import NewsPage from './pages/NewsPage';
 import NewsDetailPage from './pages/NewsDetailPage';
+import PublicMemberStatus from './pages/PublicMemberStatus';
 
 // Route Protection
 import { ProtectedRoute, PublicRoute, RoleRoute, AdminRoute, MemberRoute } from './components/ProtectedRoute';
@@ -60,6 +62,7 @@ function App() {
         <Route path="/certificate/:certificateId" element={<CertificateView />} />
         <Route path="/news" element={<NewsPage />} />
         <Route path="/news/:id" element={<NewsDetailPage />} />
+        <Route path="/member-status/:identifier" element={<PublicMemberStatus />} />
 
         {/* Auth Routes - Redirect if already logged in */}
         <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
@@ -85,6 +88,7 @@ function App() {
           <Route path="statistics" element={<RoleRoute roles={['admin', 'reviewer']}><Statistics /></RoleRoute>} />
           <Route path="payments" element={<RoleRoute roles={['admin', 'reviewer']}><PaymentManagement /></RoleRoute>} />
           <Route path="categories" element={<RoleRoute roles={['admin']}><MemberCategories /></RoleRoute>} />
+          <Route path="category-upgrades" element={<RoleRoute roles={['admin']}><CategoryUpgradeRequests /></RoleRoute>} />
           <Route path="profile-updates" element={<RoleRoute roles={['admin']}><ProfileUpdateRequests /></RoleRoute>} />
           <Route path="administrators" element={<RoleRoute roles={['super_admin']}><AdministratorProvisioning /></RoleRoute>} />
         </Route>

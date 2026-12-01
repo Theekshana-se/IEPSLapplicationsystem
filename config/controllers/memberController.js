@@ -1,8 +1,14 @@
 const Member = require("../models/Member");
-const Notification = require("../models/Notification");
+const Payment = require("../models/Payment");
 const asyncHandler = require("../middleware/asyncHandler");
 const ApiError = require("../utils/ApiError");
 const { serializeMember, serializeMembers } = require("../utils/serializeMember");
+const { summarizeMemberPayments, evaluateMemberStanding } = require("../utils/paymentTracking");
+const { normalizeStoredPath } = require("../utils/fileStorage");
+
+function escapeRegex(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 exports.createMember = asyncHandler(async (req, res) => {
   const member = await Member.create(req.body);
@@ -41,16 +47,12 @@ exports.searchMemberForReference = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Search query is required");
   }
 
-  // Search by membershipId (exact) or nicNumber (exact)
-  // We prioritize privacy, so we might restrict to exact matches for ID/NIC
-  // or allow name search if requested. The requirement said "search a existing memeber using id".
-
   const member = await Member.findOne({
     $or: [
       { membershipId: query },
       { "personalDetails.nicNumber": query }
     ],
-    status: { $in: ["approved", "active"] } // Only approved members
+    status: { $in: ["approved", "active"] }
   }).select(
     "personalDetails.nameWithInitials personalDetails.personalEmail personalDetails.mobileNumber workExperience membershipId"
   );
@@ -62,7 +64,6 @@ exports.searchMemberForReference = asyncHandler(async (req, res) => {
     });
   }
 
-  // Extract latest designation/organization from work experience if available
   const currentWork = member.workExperience.find(w => w.isCurrent) || member.workExperience[0];
 
   res.status(200).json({
@@ -74,6 +75,56 @@ exports.searchMemberForReference = asyncHandler(async (req, res) => {
       designation: currentWork ? currentWork.designation : "",
       organization: currentWork ? currentWork.placeOfWork : "",
       membershipId: member.membershipId
+    }
+  });
+});
+
+exports.verifyMemberCard = asyncHandler(async (req, res) => {
+  const identifier = String(req.params.identifier || "").trim();
+  if (!identifier) {
+    throw new ApiError(400, "Verification token or membership ID is required");
+  }
+
+  const member = await Member.findOne({
+    $or: [
+      { cardShareToken: identifier },
+      { membershipId: new RegExp(`^${escapeRegex(identifier)}$`, "i") }
+    ]
+  })
+    .populate("category", "name prefix description")
+    .lean();
+
+  if (!member) {
+    return res.status(404).json({
+      success: false,
+      message: "Member record not found or verification link is invalid."
+    });
+  }
+
+  const payments = await Payment.find({ memberId: member._id }).lean();
+  const summary = summarizeMemberPayments(member, payments);
+  const standing = evaluateMemberStanding(member, summary);
+
+  res.status(200).json({
+    success: true,
+    data: {
+      membershipId: member.membershipId || null,
+      fullName: member.personalDetails?.fullName || "",
+      nameWithInitials: member.personalDetails?.nameWithInitials || "",
+      district: member.personalDetails?.district || "",
+      profilePhoto: member.documents?.profilePhoto ? normalizeStoredPath(member.documents.profilePhoto) : "",
+      category: member.category ? { name: member.category.name, prefix: member.category.prefix } : null,
+      status: member.status === "approved" ? "active" : member.status,
+      effectiveStatus: standing.effectiveStatus,
+      isActiveStanding: standing.isActive,
+      standingReason: standing.reason,
+      memberSince: member.createdAt ? new Date(member.createdAt).getFullYear() : null,
+      currentYear: summary.currentYear,
+      currentYearPaid: summary.currentYearPaid,
+      currentYearStatus: summary.currentYearStatus,
+      latestPaidYear: summary.latestPaidYear,
+      consecutivePaidYears: summary.consecutivePaidYears,
+      verifiedAt: new Date().toISOString()
     }
   });
 });

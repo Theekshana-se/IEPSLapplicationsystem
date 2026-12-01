@@ -1,10 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2, Hash, Layers, Info, CheckCircle2, Shield } from 'lucide-react';
+import { Plus, Trash2, Layers, Info } from 'lucide-react';
 import { createMemberCategory, deleteMemberCategory, getMemberCategories, updateMemberCategory } from '../../api/adminApi';
 
 export default function MemberCategories() {
     const [categories, setCategories] = useState([]);
-    const [form, setForm] = useState({ name: '', prefix: '', description: '' });
+    const [form, setForm] = useState({
+        name: '',
+        prefix: '',
+        description: '',
+        annualFee: 5000,
+        tier: 1,
+        requiresConsecutiveYears: 0
+    });
     const [message, setMessage] = useState('');
     const [error, setError] = useState('');
 
@@ -28,11 +35,14 @@ export default function MemberCategories() {
         try {
             const payload = {
                 ...form,
-                prefix: (form.prefix || 'M').trim().toUpperCase()
+                prefix: (form.prefix || 'M').trim().toUpperCase(),
+                annualFee: Number(form.annualFee) || 0,
+                tier: Number(form.tier) || 1,
+                requiresConsecutiveYears: Number(form.requiresConsecutiveYears) || 0
             };
             const response = await createMemberCategory(payload);
             setMessage(response.message || 'Category created successfully');
-            setForm({ name: '', prefix: '', description: '' });
+            setForm({ name: '', prefix: '', description: '', annualFee: 5000, tier: 1, requiresConsecutiveYears: 0 });
             await load();
         } catch (saveError) {
             setError(saveError.message || 'Failed to create category.');
@@ -40,11 +50,14 @@ export default function MemberCategories() {
     };
 
     const update = async (category, changes) => {
+        setError('');
+        setMessage('');
         try {
             if (changes.prefix) {
                 changes.prefix = changes.prefix.trim().toUpperCase();
             }
             await updateMemberCategory(category._id, changes);
+            setMessage(`Updated "${category.name}".`);
             await load();
         } catch (saveError) {
             setError(saveError.message || 'Failed to update category.');
@@ -66,14 +79,13 @@ export default function MemberCategories() {
             <div>
                 <h2 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
                     <Layers className="w-8 h-8 text-teal-600" />
-                    Member Categories & Numbering Prefixes
+                    Member Categories, Fees & Rules
                 </h2>
                 <p className="text-gray-600 mt-1">
-                    Manage membership classes and their unique category-based sequential numbering prefixes.
+                    Manage membership classes, numbering prefixes, annual fees, upgrade tiers, and continuous payment prerequisites.
                 </p>
             </div>
 
-            {/* Notification */}
             {(message || error) && (
                 <div
                     className={`rounded-lg border p-4 ${
@@ -86,32 +98,26 @@ export default function MemberCategories() {
                 </div>
             )}
 
-            {/* Standard Numbering Info Banner */}
             <div className="bg-teal-50 border border-teal-200 rounded-xl p-4 flex items-start gap-3">
                 <Info className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
                 <div className="text-sm text-teal-900 space-y-1">
-                    <p className="font-semibold">Category-Based Member Numbering Standard:</p>
+                    <p className="font-semibold">Category Rules & Numbering Standard:</p>
                     <p className="text-xs text-teal-800">
-                        When pending applications are approved, member IDs are sequentially issued based on the category prefix:
-                        <span className="font-mono font-bold ml-1">M-011250</span> (Member),{' '}
-                        <span className="font-mono font-bold">C-011251</span> (Corporate),{' '}
-                        <span className="font-mono font-bold">A-011252</span> (Associate),{' '}
-                        <span className="font-mono font-bold">S-011253</span> (Student),{' '}
-                        <span className="font-mono font-bold">F-011254</span> (Fellow).
+                        Categories with <strong>Continuous Years Required &gt; 0</strong> (e.g., <strong>Chartered Member = 3 continuous years</strong>) enforce unbroken annual payments before assignment or upgrade.
+                        Student members can request upgrades to higher-tier categories via the Member Portal.
                     </p>
                 </div>
             </div>
 
-            {/* Create Form */}
             <form
-                className="card card-body grid grid-cols-1 md:grid-cols-[1.5fr_100px_2fr_auto] gap-4 items-end"
+                className="card card-body grid grid-cols-1 md:grid-cols-6 gap-4 items-end"
                 onSubmit={create}
             >
-                <div>
+                <div className="md:col-span-2">
                     <label className="label text-xs font-semibold text-gray-700 uppercase">Category Name</label>
                     <input
                         className="input w-full text-sm"
-                        placeholder="e.g. Student Member"
+                        placeholder="e.g. Chartered Member"
                         value={form.name}
                         onChange={(e) => setForm({ ...form, name: e.target.value })}
                         required
@@ -121,7 +127,7 @@ export default function MemberCategories() {
                     <label className="label text-xs font-semibold text-gray-700 uppercase">Prefix</label>
                     <input
                         className="input w-full text-sm font-mono font-bold uppercase text-center"
-                        placeholder="S"
+                        placeholder="CH"
                         maxLength={4}
                         value={form.prefix}
                         onChange={(e) => setForm({ ...form, prefix: e.target.value.toUpperCase() })}
@@ -129,6 +135,37 @@ export default function MemberCategories() {
                     />
                 </div>
                 <div>
+                    <label className="label text-xs font-semibold text-gray-700 uppercase">Annual Fee (LKR)</label>
+                    <input
+                        type="number"
+                        min="0"
+                        className="input w-full text-sm"
+                        value={form.annualFee}
+                        onChange={(e) => setForm({ ...form, annualFee: e.target.value })}
+                        required
+                    />
+                </div>
+                <div>
+                    <label className="label text-xs font-semibold text-gray-700 uppercase">Tier</label>
+                    <input
+                        type="number"
+                        min="1"
+                        className="input w-full text-sm"
+                        value={form.tier}
+                        onChange={(e) => setForm({ ...form, tier: e.target.value })}
+                    />
+                </div>
+                <div>
+                    <label className="label text-xs font-semibold text-gray-700 uppercase">Min Continuous Yrs</label>
+                    <input
+                        type="number"
+                        min="0"
+                        className="input w-full text-sm"
+                        value={form.requiresConsecutiveYears}
+                        onChange={(e) => setForm({ ...form, requiresConsecutiveYears: e.target.value })}
+                    />
+                </div>
+                <div className="md:col-span-5">
                     <label className="label text-xs font-semibold text-gray-700 uppercase">Description</label>
                     <input
                         className="input w-full text-sm"
@@ -142,7 +179,6 @@ export default function MemberCategories() {
                 </button>
             </form>
 
-            {/* Categories List */}
             <div className="card overflow-hidden">
                 <div className="overflow-x-auto">
                     <table className="table w-full">
@@ -150,7 +186,9 @@ export default function MemberCategories() {
                             <tr>
                                 <th className="table-header-cell">Prefix</th>
                                 <th className="table-header-cell">Category Name</th>
-                                <th className="table-header-cell">ID Format Example</th>
+                                <th className="table-header-cell">Annual Fee (LKR)</th>
+                                <th className="table-header-cell">Tier</th>
+                                <th className="table-header-cell">Continuous Yrs Req.</th>
                                 <th className="table-header-cell">Description</th>
                                 <th className="table-header-cell">Status</th>
                                 <th className="table-header-cell text-right">Actions</th>
@@ -159,7 +197,7 @@ export default function MemberCategories() {
                         <tbody className="table-body divide-y divide-gray-100">
                             {categories.length === 0 ? (
                                 <tr>
-                                    <td colSpan={6} className="text-gray-500 text-center py-8">
+                                    <td colSpan={8} className="text-gray-500 text-center py-8">
                                         No categories configured.
                                     </td>
                                 </tr>
@@ -181,7 +219,7 @@ export default function MemberCategories() {
                                         </td>
                                         <td className="table-cell">
                                             <input
-                                                className="input font-semibold text-gray-900 w-full"
+                                                className="input font-semibold text-gray-900 min-w-[160px]"
                                                 defaultValue={category.name}
                                                 onBlur={(e) => {
                                                     if (e.target.value !== category.name) {
@@ -191,13 +229,50 @@ export default function MemberCategories() {
                                             />
                                         </td>
                                         <td className="table-cell">
-                                            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded bg-gray-100 text-gray-800 border border-gray-200">
-                                                {category.prefix || 'M'}-011250
-                                            </span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                className="input w-28 text-sm"
+                                                defaultValue={category.annualFee ?? 5000}
+                                                onBlur={(e) => {
+                                                    const val = Number(e.target.value);
+                                                    if (Number.isFinite(val) && val !== (category.annualFee ?? 5000)) {
+                                                        update(category, { annualFee: val });
+                                                    }
+                                                }}
+                                            />
                                         </td>
                                         <td className="table-cell">
                                             <input
-                                                className="input text-sm text-gray-600 w-full"
+                                                type="number"
+                                                min="1"
+                                                className="input w-16 text-center text-sm"
+                                                defaultValue={category.tier ?? 1}
+                                                onBlur={(e) => {
+                                                    const val = Number(e.target.value);
+                                                    if (Number.isFinite(val) && val !== (category.tier ?? 1)) {
+                                                        update(category, { tier: val });
+                                                    }
+                                                }}
+                                            />
+                                        </td>
+                                        <td className="table-cell">
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                className="input w-20 text-center text-sm"
+                                                defaultValue={category.requiresConsecutiveYears ?? 0}
+                                                onBlur={(e) => {
+                                                    const val = Number(e.target.value);
+                                                    if (Number.isFinite(val) && val !== (category.requiresConsecutiveYears ?? 0)) {
+                                                        update(category, { requiresConsecutiveYears: val });
+                                                    }
+                                                }}
+                                            />
+                                        </td>
+                                        <td className="table-cell">
+                                            <input
+                                                className="input text-sm text-gray-600 min-w-[180px]"
                                                 defaultValue={category.description || ''}
                                                 placeholder="No description"
                                                 onBlur={(e) => {
@@ -209,6 +284,7 @@ export default function MemberCategories() {
                                         </td>
                                         <td className="table-cell">
                                             <button
+                                                type="button"
                                                 className={`btn btn-xs ${
                                                     category.isActive ? 'btn-outline text-emerald-700 border-emerald-300' : 'btn-ghost text-gray-500'
                                                 }`}
@@ -219,6 +295,7 @@ export default function MemberCategories() {
                                         </td>
                                         <td className="table-cell text-right">
                                             <button
+                                                type="button"
                                                 className="btn btn-ghost btn-sm text-red-600 hover:bg-red-50"
                                                 onClick={() => remove(category)}
                                                 title="Delete category"

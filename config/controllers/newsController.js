@@ -103,7 +103,7 @@ exports.createNews = async (req, res, next) => {
         const data = { ...req.body };
 
         if (req.file) {
-            const stored = createStoredFileRecord(req.file, 'newsCover');
+            const stored = await createStoredFileRecord(req.file);
             data.coverImage = stored.path;
             data.coverImageDetails = stored;
         }
@@ -141,7 +141,7 @@ exports.updateNews = async (req, res, next) => {
         const data = { ...req.body };
 
         if (req.file) {
-            const stored = createStoredFileRecord(req.file, 'newsCover');
+            const stored = await createStoredFileRecord(req.file);
             data.coverImage = stored.path;
             data.coverImageDetails = stored;
         }

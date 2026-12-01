@@ -57,6 +57,7 @@ const resolvePrefix = async (categoryIdentifier) => {
     }
 
     // Try standard category names fallback
+    if (/chart/i.test(str)) return 'CH';
     if (/corporate/i.test(str)) return 'C';
     if (/associate/i.test(str)) return 'A';
     if (/student/i.test(str)) return 'S';

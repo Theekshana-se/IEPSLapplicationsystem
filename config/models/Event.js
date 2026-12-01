@@ -54,6 +54,17 @@ const eventSchema = new mongoose.Schema({
   },
   coverImage: String,
   coverImageDetails: storedFileSchema,
+  images: [String],
+  imageDetails: [storedFileSchema],
+  audienceType: {
+    type: String,
+    enum: ['public', 'all_members', 'selected_members'],
+    default: 'public'
+  },
+  allowedMembers: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Member'
+  }],
   startDate: {
     type: Date,
     required: true

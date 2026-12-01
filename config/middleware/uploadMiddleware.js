@@ -16,10 +16,11 @@ const storage = multer.diskStorage({
 
 // File filter - only allow specific file types
 const fileFilter = (req, file, cb) => {
-    const allowedExtensions = new Set(['.jpeg', '.jpg', '.png', '.pdf', '.doc', '.docx']);
+    const allowedExtensions = new Set(['.jpeg', '.jpg', '.png', '.webp', '.pdf', '.doc', '.docx']);
     const allowedMimeTypes = new Set([
         'image/jpeg',
         'image/png',
+        'image/webp',
         'application/pdf',
         'application/msword',
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -32,7 +33,7 @@ const fileFilter = (req, file, cb) => {
         return cb(null, true);
     }
 
-    cb(new Error('Only images (JPEG, PNG) and documents (PDF, DOC, DOCX) are allowed'));
+    cb(new Error('Only images (JPEG, PNG, WEBP) and documents (PDF, DOC, DOCX) are allowed'));
 };
 
 // Configure multer

@@ -3,7 +3,8 @@ const Payment = require("../models/Payment");
 const Member = require("../models/Member");
 const { createStoredFileRecord, normalizeStoredPath } = require("../utils/fileStorage");
 const { serializeMember } = require("../utils/serializeMember");
-const { summarizeMemberPayments } = require("../utils/paymentTracking");
+const { summarizeMemberPayments, evaluateMemberStanding } = require("../utils/paymentTracking");
+const { ensureMemberCardShareToken } = require("../utils/cardToken");
 
 function ensureMemberAccess(req, res) {
   if (req.userType !== "member") {
@@ -59,7 +60,7 @@ exports.updateMyDocuments = async (req, res, next) => {
 
     if (req.files?.degreeCertificates?.length) {
       const degreeCertificates = await Promise.all(
-        req.files.degreeCertificates.map(createStoredFileRecord)
+        req.files.degreeCertificates.map((file) => createStoredFileRecord(file))
       );
       documents.degreeCertificates = degreeCertificates.map((file) => file.path);
       documentDetails.degreeCertificates = degreeCertificates;
@@ -151,22 +152,71 @@ exports.getMyPayments = async (req, res, next) => {
       return;
     }
 
+    const member = await Member.findById(req.user._id)
+      .populate("category", "name prefix annualFee tier requiresConsecutiveYears")
+      .lean();
+
     const payments = await Payment.find({
       memberId: req.user._id,
     }).sort({ paymentYear: -1, createdAt: -1 });
 
-    const paymentSummary = summarizeMemberPayments(req.user, payments);
+    const paymentSummary = summarizeMemberPayments(member || req.user, payments);
+    const standing = evaluateMemberStanding(member || req.user, paymentSummary);
 
     res.status(200).json({
       success: true,
       data: {
         summary: paymentSummary,
+        standing,
+        paymentObligation: member?.paymentObligation || null,
+        category: member?.category || null,
         payments: payments.map((payment) => {
           const plain = payment.toObject();
           if (plain.paymentProof) plain.paymentProof = normalizeStoredPath(plain.paymentProof);
           if (plain.paymentProofDetails?.path) plain.paymentProofDetails.path = normalizeStoredPath(plain.paymentProofDetails.path);
           return plain;
         }),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.getMyCardShare = async (req, res, next) => {
+  try {
+    if (!ensureMemberAccess(req, res)) {
+      return;
+    }
+
+    const member = await Member.findById(req.user._id).populate(
+      "category",
+      "name prefix annualFee tier requiresConsecutiveYears"
+    );
+
+    if (!member || !member.membershipId) {
+      return res.status(404).json({
+        success: false,
+        message: "Active membership ID is required before sharing your membership card.",
+      });
+    }
+
+    const cardShareToken = await ensureMemberCardShareToken(member);
+    const payments = await Payment.find({ memberId: member._id }).lean();
+    const summary = summarizeMemberPayments(member, payments);
+    const standing = evaluateMemberStanding(member, summary);
+
+    const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+    const shareUrl = `${frontendUrl}/member-status/${cardShareToken}`;
+
+    res.status(200).json({
+      success: true,
+      data: {
+        cardShareToken,
+        shareUrl,
+        membershipId: member.membershipId,
+        standing,
+        summary,
       },
     });
   } catch (error) {

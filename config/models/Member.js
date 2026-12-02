@@ -184,6 +184,10 @@ const memberSchema = new mongoose.Schema({
     unique: true,
     sparse: true
   },
+  cardShareEnabled: {
+    type: Boolean,
+    default: true
+  },
 
   // Legacy spreadsheet imports that do not map cleanly to the current flow
   legacyImport: {

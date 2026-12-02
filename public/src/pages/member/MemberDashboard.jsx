@@ -14,9 +14,11 @@ import {
     CalendarClock,
     AlertTriangle,
     ArrowUpCircle,
-    ShieldCheck
+    ShieldCheck,
+    MessageCircle
 } from 'lucide-react';
 import { formatCurrency, formatDate, formatPaymentStatus, getAssetUrl } from '../../utils/helpers';
+import { buildWhatsAppShareUrl, getMemberShareUrls } from '../../utils/shareHelpers';
 
 export default function MemberDashboard() {
     const [profile, setProfile] = useState(null);
@@ -331,6 +333,19 @@ export default function MemberDashboard() {
                             <Link to="/member/membership-card" className="btn btn-primary">
                                 View & Share Membership Card
                             </Link>
+                        )}
+                        {profile?.membershipId && profile?.cardShareEnabled !== false && (
+                            <a
+                                href={buildWhatsAppShareUrl(
+                                    `My IEPSL Membership Status: ${String(statusInfo.text).toUpperCase()}\nID: ${profile.membershipId}\nCategory: ${profile.category?.name || 'Member'}\nVerify: ${getMemberShareUrls(profile.cardShareToken || profile.membershipId).richShareUrl}`
+                                )}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="btn bg-emerald-600 hover:bg-emerald-700 text-white"
+                            >
+                                <MessageCircle className="w-4 h-4 mr-2" />
+                                Share Status on WhatsApp
+                            </a>
                         )}
                     </div>
                 </div>

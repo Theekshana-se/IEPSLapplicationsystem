@@ -55,6 +55,16 @@ export const getMyCardShare = async () => {
     return response.data;
 };
 
+export const toggleMyCardShare = async (enabled) => {
+    const response = await api.patch('/member/card-share/toggle', { enabled });
+    return response.data;
+};
+
+export const regenerateMyCardShare = async () => {
+    const response = await api.post('/member/card-share/regenerate');
+    return response.data;
+};
+
 export const verifyPublicMemberCard = async (identifier) => {
     const response = await api.get(`/members/verify/${encodeURIComponent(identifier)}`);
     return response.data;

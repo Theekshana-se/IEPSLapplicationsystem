@@ -15,6 +15,8 @@ const {
   markMyNotificationRead,
   getMyPayments,
   getMyCardShare,
+  toggleMyCardShare,
+  regenerateMyCardShare,
 } = require("../controllers/memberPortalController");
 const { recordMyPayment, createGatewaySession, completeGatewayPayment } = require("../controllers/paymentController");
 const {
@@ -34,6 +36,8 @@ router.post("/payments", uploadPaymentProof, handleUploadError, recordMyPayment)
 router.post("/payments/gateway/checkout", createGatewaySession);
 router.post("/payments/gateway/complete", completeGatewayPayment);
 router.get("/card-share", getMyCardShare);
+router.patch("/card-share/toggle", toggleMyCardShare);
+router.post("/card-share/regenerate", regenerateMyCardShare);
 router.get("/category-upgrade-requests", getMyUpgradeOptionsAndRequests);
 router.post(
   "/category-upgrade-requests",

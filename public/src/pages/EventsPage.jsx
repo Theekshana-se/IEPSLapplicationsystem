@@ -12,15 +12,18 @@ import {
     Sparkles,
     Video,
     Shield,
-    Image as ImageIcon
+    Image as ImageIcon,
+    Share2
 } from 'lucide-react';
 import logo from '../assets/IEPSL.png';
+import EventShareModal from '../components/EventShareModal';
 
 export default function EventsPage() {
     const [events, setEvents] = useState([]);
     const [loading, setLoading] = useState(true);
     const [selectedType, setSelectedType] = useState('all');
     const [search, setSearch] = useState('');
+    const [shareEventTarget, setShareEventTarget] = useState(null);
 
     useEffect(() => {
         loadEvents();
@@ -253,16 +256,26 @@ export default function EventsPage() {
                                         </div>
                                     </div>
 
-                                    <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between">
+                                    <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between gap-2">
                                         <span className="text-xs text-gray-500 font-medium">
                                             {event.maxParticipants > 0 ? 'Limited seats' : 'Open registration'}
                                         </span>
-                                        <Link
-                                            to={`/events/${event._id}`}
-                                            className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 group-hover:text-primary-700 group-hover:translate-x-0.5 transition-all"
-                                        >
-                                            View & Register <ChevronRight className="w-4 h-4" />
-                                        </Link>
+                                        <div className="flex items-center gap-3">
+                                            <button
+                                                type="button"
+                                                onClick={() => setShareEventTarget(event)}
+                                                className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-primary-600"
+                                                title="Share Event"
+                                            >
+                                                <Share2 className="w-3.5 h-3.5" /> Share
+                                            </button>
+                                            <Link
+                                                to={`/events/${event._id}`}
+                                                className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 group-hover:text-primary-700 group-hover:translate-x-0.5 transition-all"
+                                            >
+                                                View &amp; Register <ChevronRight className="w-4 h-4" />
+                                            </Link>
+                                        </div>
                                     </div>
                                 </div>
                             );
@@ -270,6 +283,12 @@ export default function EventsPage() {
                     </div>
                 )}
             </main>
+
+            <EventShareModal
+                isOpen={Boolean(shareEventTarget)}
+                onClose={() => setShareEventTarget(null)}
+                event={shareEventTarget}
+            />
         </div>
     );
 }

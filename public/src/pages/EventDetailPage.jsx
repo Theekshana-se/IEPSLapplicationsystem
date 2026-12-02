@@ -16,11 +16,17 @@ import {
     Lock,
     UserCheck,
     Send,
-    Image as ImageIcon
+    Image as ImageIcon,
+    Share2,
+    MessageCircle
 } from 'lucide-react';
 import logo from '../assets/IEPSL.png';
+import EventShareModal from '../components/EventShareModal';
+import { buildWhatsAppShareUrl, getEventShareUrls } from '../utils/shareHelpers';
+import { useAuth } from '../context/AuthContext';
 
 export default function EventDetailPage() {
+    const { user, isAuthenticated } = useAuth();
     const { id } = useParams();
     const [event, setEvent] = useState(null);
     const [eligibility, setEligibility] = useState(null);
@@ -30,6 +36,7 @@ export default function EventDetailPage() {
     const [submitting, setSubmitting] = useState(false);
     const [regSuccess, setRegSuccess] = useState(null);
     const [selectedGalleryImage, setSelectedGalleryImage] = useState('');
+    const [showShareModal, setShowShareModal] = useState(false);
 
     // Form state
     const [participant, setParticipant] = useState({
@@ -59,24 +66,18 @@ export default function EventDetailPage() {
     const [paymentProof, setPaymentProof] = useState(null);
 
     useEffect(() => {
-        const userStr = localStorage.getItem('user');
-        if (userStr) {
-            try {
-                const u = JSON.parse(userStr);
-                setParticipant({
-                    fullName: u.name || u.personalDetails?.fullName || u.personalDetails?.nameWithInitials || u.nameWithInitials || '',
-                    email: u.email || u.personalDetails?.personalEmail || '',
-                    phone: u.phone || u.personalDetails?.mobileNumber || '',
-                    nicNumber: u.personalDetails?.nicNumber || '',
-                    organization: u.professionalDetails?.presentEmployment || '',
-                    designation: u.professionalDetails?.designation || '',
-                    membershipId: u.membershipId || ''
-                });
-            } catch (e) {
-                console.error('Error pre-populating member', e);
-            }
+        if (user) {
+            setParticipant({
+                fullName: user.name || user.personalDetails?.fullName || user.personalDetails?.nameWithInitials || user.nameWithInitials || '',
+                email: user.email || user.personalDetails?.personalEmail || '',
+                phone: user.phone || user.personalDetails?.mobileNumber || '',
+                nicNumber: user.personalDetails?.nicNumber || '',
+                organization: user.professionalDetails?.presentEmployment || '',
+                designation: user.professionalDetails?.designation || '',
+                membershipId: user.membershipId || ''
+            });
         }
-    }, []);
+    }, [user]);
 
     useEffect(() => {
         loadEventAndEligibility();
@@ -315,9 +316,32 @@ export default function EventDetailPage() {
                                 )}
                             </div>
 
-                            <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 leading-snug">
-                                {event.title}
-                            </h1>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 leading-snug flex-1">
+                                    {event.title}
+                                </h1>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <a
+                                        href={buildWhatsAppShareUrl(
+                                            `*${event.title}*\nDate: ${new Date(event.startDate).toLocaleString()}\nRegister: ${getEventShareUrls(event).richShareUrl}`
+                                        )}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="btn btn-sm bg-emerald-600 hover:bg-emerald-700 text-white"
+                                    >
+                                        <MessageCircle className="w-4 h-4 mr-1.5" />
+                                        WhatsApp
+                                    </a>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowShareModal(true)}
+                                        className="btn btn-sm btn-outline"
+                                    >
+                                        <Share2 className="w-4 h-4 mr-1.5" />
+                                        Share / Poster
+                                    </button>
+                                </div>
+                            </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-gray-100">
                                 <div className="flex items-start gap-3">
@@ -412,7 +436,7 @@ export default function EventDetailPage() {
                                     </div>
                                     <h3 className="text-lg font-bold text-gray-900">Selected Members Only</h3>
                                     <p className="text-sm text-gray-600">{eligibility.reason}</p>
-                                    {!localStorage.getItem('token') && (
+                                    {!isAuthenticated && (
                                         <Link to="/login" className="btn btn-primary btn-sm">Sign In as Invited Member</Link>
                                     )}
                                 </div>
@@ -682,6 +706,12 @@ export default function EventDetailPage() {
                     </div>
                 </div>
             </main>
+
+            <EventShareModal
+                isOpen={showShareModal}
+                onClose={() => setShowShareModal(false)}
+                event={event}
+            />
         </div>
     );
 }

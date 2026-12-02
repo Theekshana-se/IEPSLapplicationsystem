@@ -4,6 +4,7 @@ const path = require('path');
 const mongoose = require('mongoose');
 
 require('../config/env');
+const connectDB = require('../config/db');
 
 const Admin = require('../models/Admin');
 const Member = require('../models/Member');
@@ -50,7 +51,7 @@ function assert(cond, msg) {
 }
 
 async function main() {
-    await mongoose.connect(process.env.MONGO_URI);
+    await connectDB();
 
     const adminEmail = `${marker}-admin@iepsl.local`;
     const admin = await Admin.create({
@@ -387,7 +388,7 @@ async function main() {
         assert(reviewedJoin.data.registrationStatus === 'confirmed', 'Admin approval should confirm non-active join request');
         console.log('PASS #5: Non-active member separate form & admin approval verified');
 
-        // 6. Test Public Shareable Membership Card Status Link (#11)
+        // 6. Test Public Shareable Membership Card Status Link, OG Previews & Controls (#11 + WhatsApp Share)
         const cardShare = await apiReq('/member/card-share', { headers: auth(activeToken) });
         assert(Boolean(cardShare.data.cardShareToken), 'Active member must have cardShareToken');
 
@@ -395,7 +396,43 @@ async function main() {
         assert(publicVerify.data.membershipId.startsWith('CH-'), 'Public verification returns live membershipId');
         assert(publicVerify.data.effectiveStatus === 'active', 'Public verification returns live standing');
         assert(publicVerify.data.nicNumber === undefined && publicVerify.data.personalEmail === undefined, 'Public verification must not leak private PII');
-        console.log('PASS #11: Shareable card verification link verified');
+
+        // Verify WhatsApp Open Graph HTML previews for member & event
+        const backendRoot = apiRoot.replace(/\/api\/?$/, '');
+        const memberOgRes = await fetch(`${backendRoot}/share/member/${cardShare.data.cardShareToken}`, {
+            headers: { 'User-Agent': 'WhatsApp/2.23.20 A' }
+        });
+        assert(memberOgRes.status === 200, 'Member OG preview must return 200');
+        const memberOgHtml = await memberOgRes.text();
+        assert(memberOgHtml.includes('og:title') && memberOgHtml.includes('Active Test Member'), 'Member OG HTML must include member name');
+
+        const eventOgRes = await fetch(`${backendRoot}/share/event/${pubEvent.data._id}`, {
+            headers: { 'User-Agent': 'WhatsApp/2.23.20 A' }
+        });
+        assert(eventOgRes.status === 200, 'Event OG preview must return 200');
+        const eventOgHtml = await eventOgRes.text();
+        assert(eventOgHtml.includes('og:title') && eventOgHtml.includes('Open Event'), 'Event OG HTML must include event title');
+
+        // Verify pause/resume toggle and token regeneration
+        await apiReq('/member/card-share/toggle', {
+            method: 'PATCH',
+            headers: auth(activeToken),
+            body: JSON.stringify({ enabled: false })
+        });
+        await apiReq(`/members/verify/${cardShare.data.cardShareToken}`, {}, 403);
+        await apiReq('/member/card-share/toggle', {
+            method: 'PATCH',
+            headers: auth(activeToken),
+            body: JSON.stringify({ enabled: true })
+        });
+        const regenRes = await apiReq('/member/card-share/regenerate', {
+            method: 'POST',
+            headers: auth(activeToken)
+        });
+        assert(regenRes.data.cardShareToken !== cardShare.data.cardShareToken, 'Regenerated token must differ');
+        await apiReq(`/members/verify/${cardShare.data.cardShareToken}`, {}, 404);
+        await apiReq(`/members/verify/${regenRes.data.cardShareToken}`, {}, 200);
+        console.log('PASS #11: Shareable card, WhatsApp OG previews, pause toggle & token regeneration verified');
 
         console.log('\nALL 11 REQUIREMENTS VERIFIED SUCCESSFULLY!');
     } finally {

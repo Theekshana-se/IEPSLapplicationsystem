@@ -101,6 +101,14 @@ exports.verifyMemberCard = asyncHandler(async (req, res) => {
     });
   }
 
+  if (member.cardShareEnabled === false) {
+    return res.status(403).json({
+      success: false,
+      disabled: true,
+      message: "This member has currently paused public membership status sharing."
+    });
+  }
+
   const payments = await Payment.find({ memberId: member._id }).lean();
   const summary = summarizeMemberPayments(member, payments);
   const standing = evaluateMemberStanding(member, summary);

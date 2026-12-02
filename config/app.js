@@ -83,6 +83,7 @@ const mediaStaticOptions = {
 
 app.use('/content', express.static(contentRoot, mediaStaticOptions));
 app.use('/uploads', express.static(contentRoot, mediaStaticOptions));
+app.use('/share', require("./routes/shareRoutes"));
 
 // API Routes
 app.use("/api/auth", require("./routes/authRoutes"));

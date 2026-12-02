@@ -4,7 +4,7 @@ const Member = require("../models/Member");
 const { createStoredFileRecord, normalizeStoredPath } = require("../utils/fileStorage");
 const { serializeMember } = require("../utils/serializeMember");
 const { summarizeMemberPayments, evaluateMemberStanding } = require("../utils/paymentTracking");
-const { ensureMemberCardShareToken } = require("../utils/cardToken");
+const { generateCardShareToken, ensureMemberCardShareToken } = require("../utils/cardToken");
 
 function ensureMemberAccess(req, res) {
   if (req.userType !== "member") {
@@ -213,10 +213,82 @@ exports.getMyCardShare = async (req, res, next) => {
       success: true,
       data: {
         cardShareToken,
+        cardShareEnabled: member.cardShareEnabled !== false,
         shareUrl,
         membershipId: member.membershipId,
         standing,
         summary,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.toggleMyCardShare = async (req, res, next) => {
+  try {
+    if (!ensureMemberAccess(req, res)) {
+      return;
+    }
+
+    const member = await Member.findById(req.user._id);
+    if (!member || !member.membershipId) {
+      return res.status(404).json({
+        success: false,
+        message: "Active membership ID is required before configuring card sharing.",
+      });
+    }
+
+    await ensureMemberCardShareToken(member);
+    const nextEnabled =
+      typeof req.body.enabled === "boolean"
+        ? req.body.enabled
+        : !(member.cardShareEnabled !== false);
+
+    member.cardShareEnabled = nextEnabled;
+    await member.save();
+
+    res.status(200).json({
+      success: true,
+      message: nextEnabled
+        ? "Public membership status sharing enabled."
+        : "Public membership status sharing paused.",
+      data: {
+        cardShareToken: member.cardShareToken,
+        cardShareEnabled: member.cardShareEnabled,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.regenerateMyCardShare = async (req, res, next) => {
+  try {
+    if (!ensureMemberAccess(req, res)) {
+      return;
+    }
+
+    const member = await Member.findById(req.user._id);
+    if (!member || !member.membershipId) {
+      return res.status(404).json({
+        success: false,
+        message: "Active membership ID is required before regenerating a share link.",
+      });
+    }
+
+    member.cardShareToken = generateCardShareToken();
+    member.cardShareEnabled = true;
+    await member.save();
+
+    const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+    res.status(200).json({
+      success: true,
+      message: "New share link generated. Previous verification links are now invalid.",
+      data: {
+        cardShareToken: member.cardShareToken,
+        cardShareEnabled: member.cardShareEnabled,
+        shareUrl: `${frontendUrl}/member-status/${member.cardShareToken}`,
       },
     });
   } catch (error) {

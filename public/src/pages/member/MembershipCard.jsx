@@ -1,30 +1,58 @@
 import React, { useState, useEffect } from 'react';
-import QRCode from 'qrcode';
-import { getMemberProfile, getMyCardShare } from '../../api/memberApi';
-import { Download, CreditCard, User, Share2, Copy, Check, ExternalLink, ShieldCheck } from 'lucide-react';
+import {
+    getMemberProfile,
+    getMyCardShare,
+    toggleMyCardShare,
+    regenerateMyCardShare
+} from '../../api/memberApi';
+import {
+    Download,
+    CreditCard,
+    User,
+    Share2,
+    Copy,
+    Check,
+    ExternalLink,
+    ShieldCheck,
+    MessageCircle,
+    Smartphone,
+    RefreshCw,
+    Eye,
+    EyeOff
+} from 'lucide-react';
 import { getAssetUrl } from '../../utils/helpers';
-
-function loadImage(src) {
-    return new Promise((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = reject;
-        img.src = src;
-    });
-}
+import {
+    buildWhatsAppShareUrl,
+    generateMemberLandscapeCard,
+    generateMemberStatusStoryPoster,
+    generateQrDataUrl,
+    getMemberShareUrls,
+    shareWithNativeOrCopy,
+    triggerBlobDownload
+} from '../../utils/shareHelpers';
 
 export default function MembershipCard() {
     const [profile, setProfile] = useState(null);
     const [shareInfo, setShareInfo] = useState(null);
+    const [cardShareEnabled, setCardShareEnabled] = useState(true);
     const [qrDataUrl, setQrDataUrl] = useState('');
     const [copied, setCopied] = useState(false);
-    const [downloading, setDownloading] = useState(false);
+    const [downloading, setDownloading] = useState('');
+    const [togglingShare, setTogglingShare] = useState(false);
+    const [regenerating, setRegenerating] = useState(false);
+    const [notice, setNotice] = useState('');
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
         loadProfile();
     }, []);
+
+    const syncQrForToken = async (token) => {
+        if (!token) return;
+        const { directUrl } = getMemberShareUrls(token);
+        const dataUrl = await generateQrDataUrl(directUrl, 260);
+        setQrDataUrl(dataUrl);
+    };
 
     const loadProfile = async () => {
         try {
@@ -37,20 +65,19 @@ export default function MembershipCard() {
                 setProfile(user);
 
                 const token = shareRes?.data?.cardShareToken || user.cardShareToken || user.membershipId;
-                const publicUrl = `${window.location.origin}/member-status/${token}`;
+                const enabled = shareRes?.data?.cardShareEnabled !== undefined
+                    ? shareRes.data.cardShareEnabled
+                    : user.cardShareEnabled !== false;
+                setCardShareEnabled(enabled);
+
+                const urls = getMemberShareUrls(token);
                 setShareInfo({
                     ...(shareRes?.data || {}),
-                    publicUrl
+                    cardShareToken: token,
+                    ...urls
                 });
 
-                if (token) {
-                    const dataUrl = await QRCode.toDataURL(publicUrl, {
-                        width: 240,
-                        margin: 1,
-                        color: { dark: '#0f172a', light: '#ffffff' }
-                    });
-                    setQrDataUrl(dataUrl);
-                }
+                await syncQrForToken(token);
             }
         } catch (error) {
             console.error('Error loading profile:', error);
@@ -59,176 +86,124 @@ export default function MembershipCard() {
         }
     };
 
-    const publicUrl = shareInfo?.publicUrl || (
-        profile?.cardShareToken || profile?.membershipId
-            ? `${window.location.origin}/member-status/${profile.cardShareToken || profile.membershipId}`
-            : ''
-    );
+    const token = shareInfo?.cardShareToken || profile?.cardShareToken || profile?.membershipId || '';
+    const { directUrl, richShareUrl } = getMemberShareUrls(token);
+
+    const effectiveStatusLabel = profile?.standing?.effectiveStatus === 'arrears_due'
+        ? 'Arrears Due'
+        : profile?.status === 'approved'
+            ? 'Active'
+            : (profile?.status || 'Pending');
+
+    const whatsappMessage = profile
+        ? [
+            `My IEPSL Membership Status: *${String(effectiveStatusLabel).toUpperCase()}*`,
+            `Name: ${profile.personalDetails?.fullName || profile.personalDetails?.nameWithInitials}`,
+            `Category: ${profile.category?.name || 'Member'}`,
+            `Membership ID: ${profile.membershipId}`,
+            `Verify Live Status: ${richShareUrl}`
+        ].join('\n')
+        : '';
 
     const handleCopyLink = async () => {
-        if (!publicUrl) return;
+        if (!richShareUrl) return;
         try {
-            await navigator.clipboard.writeText(publicUrl);
+            await navigator.clipboard.writeText(richShareUrl);
             setCopied(true);
             setTimeout(() => setCopied(false), 2500);
         } catch {
-            window.prompt('Copy your membership verification link:', publicUrl);
+            window.prompt('Copy your membership verification link:', richShareUrl);
         }
     };
 
-    const handleShare = async () => {
-        if (!publicUrl) return;
-        if (navigator.share) {
-            try {
-                await navigator.share({
-                    title: `IEPSL Membership Card — ${profile?.personalDetails?.nameWithInitials}`,
-                    text: `Verify my IEPSL Membership Status (${profile?.membershipId})`,
-                    url: publicUrl
-                });
-                return;
-            } catch {
-                // Fall back to copy
+    const handleToggleSharing = async () => {
+        try {
+            setTogglingShare(true);
+            const res = await toggleMyCardShare(!cardShareEnabled);
+            if (res.success) {
+                setCardShareEnabled(res.data.cardShareEnabled);
+                setNotice(res.message);
+                setTimeout(() => setNotice(''), 3500);
             }
+        } catch (err) {
+            setNotice(err.message || 'Failed to update sharing status.');
+        } finally {
+            setTogglingShare(false);
         }
-        handleCopyLink();
     };
 
-    const handleDownloadCard = async () => {
+    const handleRegenerateLink = async () => {
+        if (!window.confirm('Generate a new share link? Anyone holding the previous link will no longer be able to view your status.')) return;
+        try {
+            setRegenerating(true);
+            const res = await regenerateMyCardShare();
+            if (res.success) {
+                const newToken = res.data.cardShareToken;
+                setCardShareEnabled(res.data.cardShareEnabled);
+                setShareInfo((prev) => ({
+                    ...(prev || {}),
+                    cardShareToken: newToken,
+                    ...getMemberShareUrls(newToken)
+                }));
+                await syncQrForToken(newToken);
+                setNotice(res.message);
+                setTimeout(() => setNotice(''), 3500);
+            }
+        } catch (err) {
+            setNotice(err.message || 'Failed to regenerate share link.');
+        } finally {
+            setRegenerating(false);
+        }
+    };
+
+    const handleDownloadLandscapeCard = async () => {
         if (!profile) return;
         try {
-            setDownloading(true);
-            const canvas = document.createElement('canvas');
-            const width = 1080;
-            const height = 660;
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-
-            // Background gradient
-            const grad = ctx.createLinearGradient(0, 0, width, height);
-            grad.addColorStop(0, '#0f766e');
-            grad.addColorStop(0.55, '#0d9488');
-            grad.addColorStop(1, '#115e59');
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, width, height);
-
-            // Decorative translucent circles
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-            ctx.beginPath();
-            ctx.arc(width - 80, 60, 220, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.beginPath();
-            ctx.arc(80, height - 40, 180, 0, Math.PI * 2);
-            ctx.fill();
-
-            // Header
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 42px Arial, sans-serif';
-            ctx.fillText('IEPSL', 56, 78);
-            ctx.font = '20px Arial, sans-serif';
-            ctx.fillStyle = '#ccfbf1';
-            ctx.fillText('Institute of Environmental Professionals Sri Lanka', 56, 112);
-
-            // Category Pill
-            const catText = (profile.category?.name || 'Member').toUpperCase();
-            ctx.font = 'bold 18px Arial, sans-serif';
-            const catWidth = ctx.measureText(catText).width + 36;
-            ctx.fillStyle = 'rgba(255,255,255,0.2)';
-            ctx.fillRect(width - catWidth - 56, 48, catWidth, 40);
-            ctx.fillStyle = '#ffffff';
-            ctx.fillText(catText, width - catWidth - 38, 74);
-
-            // Photo Box
-            const photoX = 56;
-            const photoY = 165;
-            const photoSize = 180;
-            ctx.fillStyle = 'rgba(255,255,255,0.16)';
-            ctx.fillRect(photoX, photoY, photoSize, photoSize);
-            if (profile.documents?.profilePhoto) {
-                try {
-                    const photoImg = await loadImage(getAssetUrl(profile.documents.profilePhoto));
-                    ctx.save();
-                    ctx.beginPath();
-                    ctx.rect(photoX, photoY, photoSize, photoSize);
-                    ctx.clip();
-                    ctx.drawImage(photoImg, photoX, photoY, photoSize, photoSize);
-                    ctx.restore();
-                } catch {
-                    // Fallback placeholder
-                }
-            }
-
-            // Member Details
-            const infoX = 272;
-            ctx.fillStyle = '#ccfbf1';
-            ctx.font = 'bold 16px Arial, sans-serif';
-            ctx.fillText('MEMBER NAME', infoX, 188);
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 34px Arial, sans-serif';
-            ctx.fillText(profile.personalDetails?.fullName || profile.personalDetails?.nameWithInitials || '', infoX, 232, 520);
-
-            ctx.fillStyle = '#ccfbf1';
-            ctx.font = 'bold 16px Arial, sans-serif';
-            ctx.fillText('MEMBERSHIP ID', infoX, 296);
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 30px monospace';
-            ctx.fillText(profile.membershipId || '', infoX, 336);
-
-            const displayStatus = profile.standing?.effectiveStatus === 'arrears_due'
-                ? 'ARREARS DUE'
-                : (profile.status === 'approved' ? 'ACTIVE' : String(profile.status || '').toUpperCase());
-
-            ctx.fillStyle = '#ccfbf1';
-            ctx.font = 'bold 16px Arial, sans-serif';
-            ctx.fillText('STANDING / STATUS', infoX + 260, 296);
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 28px Arial, sans-serif';
-            ctx.fillText(displayStatus, infoX + 260, 336);
-
-            ctx.fillStyle = '#ccfbf1';
-            ctx.font = 'bold 16px Arial, sans-serif';
-            ctx.fillText('DISTRICT', infoX, 405);
-            ctx.fillStyle = '#ffffff';
-            ctx.font = '24px Arial, sans-serif';
-            ctx.fillText(profile.personalDetails?.district || 'N/A', infoX, 440);
-
-            ctx.fillStyle = '#ccfbf1';
-            ctx.font = 'bold 16px Arial, sans-serif';
-            ctx.fillText('MEMBER SINCE', infoX + 260, 405);
-            ctx.fillStyle = '#ffffff';
-            ctx.font = '24px Arial, sans-serif';
-            ctx.fillText(String(new Date(profile.createdAt).getFullYear()), infoX + 260, 440);
-
-            // QR Code
-            if (qrDataUrl) {
-                const qrImg = await loadImage(qrDataUrl);
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(width - 236, height - 256, 180, 180);
-                ctx.drawImage(qrImg, width - 226, height - 246, 160, 160);
-                ctx.fillStyle = '#ccfbf1';
-                ctx.font = '14px Arial, sans-serif';
-                ctx.fillText('Scan to verify status', width - 216, height - 54);
-            }
-
-            // Footer
-            ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-            ctx.beginPath();
-            ctx.moveTo(56, height - 88);
-            ctx.lineTo(width - 260, height - 88);
-            ctx.stroke();
-
-            ctx.fillStyle = '#ccfbf1';
-            ctx.font = '16px Arial, sans-serif';
-            ctx.fillText('Official IEPSL Digital Membership Card — Verify live standing via QR or share link', 56, height - 50);
-
-            const link = document.createElement('a');
-            link.download = `IEPSL-Card-${profile.membershipId || 'Member'}.png`;
-            link.href = canvas.toDataURL('image/png');
-            link.click();
-        } catch (err) {
-            console.error('Error generating card image:', err);
+            setDownloading('card');
+            const result = await generateMemberLandscapeCard({ profile, qrDataUrl });
+            triggerBlobDownload(result.dataUrl, result.filename);
         } finally {
-            setDownloading(false);
+            setDownloading('');
+        }
+    };
+
+    const handleDownloadStatusPoster = async () => {
+        if (!profile) return;
+        try {
+            setDownloading('story');
+            const result = await generateMemberStatusStoryPoster({
+                profile,
+                qrDataUrl,
+                shareUrl: richShareUrl
+            });
+            triggerBlobDownload(result.dataUrl, result.filename);
+        } finally {
+            setDownloading('');
+        }
+    };
+
+    const handleNativeShare = async () => {
+        if (!profile || !richShareUrl) return;
+        try {
+            setDownloading('share');
+            const story = await generateMemberStatusStoryPoster({
+                profile,
+                qrDataUrl,
+                shareUrl: richShareUrl
+            });
+            const outcome = await shareWithNativeOrCopy({
+                title: `IEPSL Membership Status — ${profile.personalDetails?.nameWithInitials}`,
+                text: whatsappMessage,
+                url: richShareUrl,
+                blob: story.blob,
+                filename: story.filename
+            });
+            if (outcome === 'copied') {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2500);
+            }
+        } finally {
+            setDownloading('');
         }
     };
 
@@ -252,47 +227,57 @@ export default function MembershipCard() {
         );
     }
 
-    const effectiveStatusLabel = profile.standing?.effectiveStatus === 'arrears_due'
-        ? 'Arrears Due'
-        : profile.status === 'approved'
-            ? 'Active'
-            : profile.status;
-
     return (
         <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div>
-                    <h2 className="text-3xl font-bold text-gray-900">Membership Card</h2>
-                    <p className="text-gray-600 mt-1">Download your unique card image or share your live verification link</p>
+                    <h2 className="text-3xl font-bold text-gray-900">Membership Card &amp; Status Share</h2>
+                    <p className="text-gray-600 mt-1">
+                        Share your live membership status to WhatsApp Status or download your unique card &amp; story poster.
+                    </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    <a
+                        href={cardShareEnabled ? buildWhatsAppShareUrl(whatsappMessage) : '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => {
+                            if (!cardShareEnabled) {
+                                e.preventDefault();
+                                setNotice('Enable Public Status Sharing below before sharing on WhatsApp.');
+                            }
+                        }}
+                        className={`btn ${cardShareEnabled ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'btn-outline opacity-50 cursor-not-allowed'}`}
+                    >
+                        <MessageCircle className="w-4 h-4 mr-2" />
+                        Share on WhatsApp
+                    </a>
                     <button
                         type="button"
-                        onClick={handleCopyLink}
-                        className="btn btn-outline"
+                        onClick={handleDownloadStatusPoster}
+                        disabled={Boolean(downloading)}
+                        className="btn btn-secondary"
                     >
-                        {copied ? <Check className="w-4 h-4 mr-2 text-emerald-600" /> : <Copy className="w-4 h-4 mr-2" />}
-                        {copied ? 'Link Copied' : 'Copy Status Link'}
+                        <Smartphone className="w-4 h-4 mr-2" />
+                        {downloading === 'story' ? 'Generating...' : 'WhatsApp Status Image (9:16)'}
                     </button>
                     <button
                         type="button"
-                        onClick={handleShare}
-                        className="btn btn-outline"
-                    >
-                        <Share2 className="w-4 h-4 mr-2" />
-                        Share Status
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handleDownloadCard}
-                        disabled={downloading}
+                        onClick={handleDownloadLandscapeCard}
+                        disabled={Boolean(downloading)}
                         className="btn btn-primary"
                     >
                         <Download className="w-4 h-4 mr-2" />
-                        {downloading ? 'Generating PNG...' : 'Download Card Image'}
+                        {downloading === 'card' ? 'Generating...' : 'Download Card (.png)'}
                     </button>
                 </div>
             </div>
+
+            {notice && (
+                <div className="rounded-lg border border-primary-300 bg-primary-50 px-4 py-3 text-sm text-primary-900">
+                    {notice}
+                </div>
+            )}
 
             <div className="max-w-2xl mx-auto space-y-6">
                 <div className="relative bg-gradient-to-br from-primary-600 to-primary-800 rounded-2xl shadow-2xl overflow-hidden">
@@ -369,9 +354,9 @@ export default function MembershipCard() {
                             <p className="text-xs text-primary-100">
                                 This card certifies that the holder is a registered member of IEPSL
                             </p>
-                            {publicUrl && (
+                            {directUrl && (
                                 <a
-                                    href={publicUrl}
+                                    href={directUrl}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="text-xs font-semibold text-white underline inline-flex items-center gap-1"
@@ -383,26 +368,66 @@ export default function MembershipCard() {
                     </div>
                 </div>
 
-                {/* Public Share Link Box */}
-                {publicUrl && (
+                {/* Public Share Link & Controls */}
+                {richShareUrl && (
                     <div className="card">
-                        <div className="card-body space-y-3">
-                            <h4 className="font-semibold flex items-center gap-2 text-gray-900">
-                                <ShieldCheck className="w-5 h-5 text-primary-600" />
-                                Shareable Live Membership Verification Link
-                            </h4>
+                        <div className="card-body space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <h4 className="font-semibold flex items-center gap-2 text-gray-900">
+                                    <ShieldCheck className="w-5 h-5 text-primary-600" />
+                                    WhatsApp &amp; Public Status Link Controls
+                                </h4>
+                                <span className={`badge ${cardShareEnabled ? 'badge-success' : 'badge-warning'}`}>
+                                    {cardShareEnabled ? 'Sharing Active' : 'Sharing Paused'}
+                                </span>
+                            </div>
+
                             <p className="text-sm text-gray-600">
-                                Share this unique link or QR code with employers, institutions, or IEPSL staff so they can verify your live membership status.
+                                Share this link on WhatsApp Status, LinkedIn, or with employers so anyone opening it sees your live IEPSL membership status (with rich link preview metadata). Or download the 9:16 WhatsApp Status image above to post directly as a story.
                             </p>
+
                             <div className="flex flex-col sm:flex-row gap-2">
                                 <input
                                     type="text"
                                     readOnly
-                                    value={publicUrl}
+                                    value={richShareUrl}
+                                    onClick={(e) => e.target.select()}
                                     className="input flex-1 text-xs font-mono bg-gray-50"
                                 />
                                 <button type="button" onClick={handleCopyLink} className="btn btn-primary btn-sm shrink-0">
-                                    {copied ? 'Copied!' : 'Copy Link'}
+                                    {copied ? <Check className="w-4 h-4 mr-1.5" /> : <Copy className="w-4 h-4 mr-1.5" />}
+                                    {copied ? 'Copied!' : 'Copy Share Link'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleNativeShare}
+                                    disabled={!cardShareEnabled || Boolean(downloading)}
+                                    className="btn btn-outline btn-sm shrink-0"
+                                >
+                                    <Share2 className="w-4 h-4 mr-1.5" />
+                                    Share
+                                </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
+                                <button
+                                    type="button"
+                                    onClick={handleToggleSharing}
+                                    disabled={togglingShare}
+                                    className="btn btn-sm btn-outline"
+                                >
+                                    {cardShareEnabled ? <EyeOff className="w-3.5 h-3.5 mr-1.5" /> : <Eye className="w-3.5 h-3.5 mr-1.5" />}
+                                    {cardShareEnabled ? 'Pause Public Sharing' : 'Resume Public Sharing'}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={handleRegenerateLink}
+                                    disabled={regenerating}
+                                    className="btn btn-sm btn-ghost text-gray-700"
+                                >
+                                    <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                                    {regenerating ? 'Regenerating...' : 'Regenerate Share Link'}
                                 </button>
                             </div>
                         </div>

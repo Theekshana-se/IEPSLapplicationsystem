@@ -27,9 +27,11 @@ import {
     Image as ImageIcon,
     Upload,
     Shield,
-    UserCheck
+    UserCheck,
+    Share2
 } from 'lucide-react';
 import Toast from '../../components/Toast';
+import EventShareModal from '../../components/EventShareModal';
 
 export default function EventManagement() {
     const [events, setEvents] = useState([]);
@@ -80,6 +82,7 @@ export default function EventManagement() {
     const [participantsLoading, setParticipantsLoading] = useState(false);
     const [participantSearch, setParticipantSearch] = useState('');
     const [participantTab, setParticipantTab] = useState('all'); // 'all' | 'pending_admin_approval' | 'confirmed' | 'rejected'
+    const [shareEventTarget, setShareEventTarget] = useState(null);
 
     const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
 
@@ -558,6 +561,14 @@ export default function EventManagement() {
                                             </div>
                                         </td>
                                         <td className="px-6 py-4 text-right space-x-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setShareEventTarget(evt)}
+                                                className="btn btn-sm btn-ghost text-primary-600"
+                                                title="Share Event"
+                                            >
+                                                <Share2 className="w-3.5 h-3.5" />
+                                            </button>
                                             <button
                                                 onClick={() => handleOpenParticipants(evt, 'all')}
                                                 className="btn btn-sm btn-outline text-xs"
@@ -1178,6 +1189,12 @@ export default function EventManagement() {
                     </div>
                 </div>
             )}
+
+            <EventShareModal
+                isOpen={Boolean(shareEventTarget)}
+                onClose={() => setShareEventTarget(null)}
+                event={shareEventTarget}
+            />
         </div>
     );
 }

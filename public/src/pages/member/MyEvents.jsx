@@ -8,12 +8,15 @@ import {
     Award,
     CheckCircle2,
     Clock3,
-    XCircle
+    XCircle,
+    Share2
 } from 'lucide-react';
+import EventShareModal from '../../components/EventShareModal';
 
 export default function MyEvents() {
     const [registrations, setRegistrations] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [shareEventTarget, setShareEventTarget] = useState(null);
 
     useEffect(() => {
         loadRegistrations();
@@ -171,6 +174,14 @@ export default function MyEvents() {
                                         </span>
                                     )}
 
+                                    <button
+                                        type="button"
+                                        onClick={() => setShareEventTarget(evt)}
+                                        className="btn btn-outline btn-sm justify-center"
+                                    >
+                                        <Share2 className="w-3.5 h-3.5 mr-1.5" /> Share
+                                    </button>
+
                                     <Link
                                         to={`/events/${evt.slug || evt._id}`}
                                         className="btn btn-outline btn-sm justify-center"
@@ -183,6 +194,12 @@ export default function MyEvents() {
                     })}
                 </div>
             )}
+
+            <EventShareModal
+                isOpen={Boolean(shareEventTarget)}
+                onClose={() => setShareEventTarget(null)}
+                event={shareEventTarget}
+            />
         </div>
     );
 }

@@ -3,6 +3,7 @@ import { Routes, Route, useNavigate, Navigate } from 'react-router-dom';
 import { getRegistrationProgress } from '../api/registrationApi';
 import { REGISTRATION_STEPS } from '../utils/constants';
 import { CheckCircle2, Circle } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 // Import step components
 import Step1Summary from '../components/registration/Step1Summary';
@@ -16,6 +17,7 @@ import Step8Declaration from '../components/registration/Step8Declaration';
 
 export default function RegistrationFlow() {
     const navigate = useNavigate();
+    const { updateUser } = useAuth();
     const [progress, setProgress] = useState(null);
     const [loading, setLoading] = useState(true);
 
@@ -28,6 +30,11 @@ export default function RegistrationFlow() {
             const response = await getRegistrationProgress();
             if (response.success) {
                 setProgress(response.data);
+                updateUser({
+                    currentStep: response.data.currentStep,
+                    registrationProgress: response.data.registrationProgress,
+                    status: response.data.status
+                });
             }
         } catch (error) {
             console.error('Error loading progress:', error);

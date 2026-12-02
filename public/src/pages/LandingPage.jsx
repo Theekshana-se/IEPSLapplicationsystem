@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import logo from '../assets/IEPSL.png';
 import membershipCard from '../assets/membership-card.png';
+import { useAuth } from '../context/AuthContext';
 
 export default function LandingPage() {
     const navigate = useNavigate();
+    const { user, isAuthenticated } = useAuth();
     const [scrollY, setScrollY] = useState(0);
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -173,26 +175,14 @@ export default function LandingPage() {
 
                             <div className="flex flex-wrap gap-4">
                                 {(() => {
-                                    const userStr = localStorage.getItem('user');
-                                    let showContinue = false;
-                                    let nextStep = 2;
-
-                                    if (userStr) {
-                                        try {
-                                            const user = JSON.parse(userStr);
-                                            // Check if member and pending
-                                            if (user.userType === 'member' && user.status === 'pending') {
-                                                const currentStep = user.currentStep || 1;
-                                                // If registration complete (8 steps), don't show continue, standard login logic applies
-                                                if (currentStep < 8) {
-                                                    showContinue = true;
-                                                    nextStep = currentStep + 1;
-                                                }
-                                            }
-                                        } catch (e) {
-                                            console.error('Error parsing user', e);
-                                        }
-                                    }
+                                    const currentStep = user?.currentStep || 1;
+                                    const showContinue = Boolean(
+                                        isAuthenticated &&
+                                        user?.userType === 'member' &&
+                                        user?.status === 'pending' &&
+                                        currentStep < 8
+                                    );
+                                    const nextStep = currentStep + 1;
 
                                     return showContinue ? (
                                         <Link

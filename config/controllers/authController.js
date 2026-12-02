@@ -88,7 +88,7 @@ exports.registerMember = async (req, res, next) => {
         });
 
         // Generate token
-        const token = generateToken(member._id, 'member');
+        const token = generateToken(member._id, 'member', member.tokenVersion || 0);
 
         // Send welcome email (don't wait for it)
         sendWelcomeEmail(personalEmail, nameWithInitials).catch(err =>
@@ -176,7 +176,7 @@ exports.login = async (req, res, next) => {
         await user.save();
 
         // Generate token
-        const token = generateToken(user._id, type);
+        const token = generateToken(user._id, type, user.tokenVersion || 0);
 
         // Prepare response data
         let responseData = {
@@ -323,9 +323,10 @@ exports.resetPassword = async (req, res, next) => {
         member.passwordResetToken = undefined;
         member.passwordResetExpires = undefined;
         member.isEmailVerified = true;
+        member.tokenVersion = (Number.isInteger(member.tokenVersion) ? member.tokenVersion : 0) + 1;
         await member.save();
 
-        const token = generateToken(member._id, 'member');
+        const token = generateToken(member._id, 'member', member.tokenVersion);
 
         res.status(200).json({
             success: true,
@@ -377,6 +378,15 @@ exports.getMe = async (req, res, next) => {
                 paymentSummary,
                 standing
             };
+        } else if (user && typeof user.toObject === 'function') {
+            serializedUser = user.toObject();
+        }
+
+        if (serializedUser && typeof serializedUser === 'object') {
+            delete serializedUser.password;
+            delete serializedUser.passwordResetToken;
+            delete serializedUser.passwordResetExpires;
+            delete serializedUser.tokenVersion;
         }
 
         res.status(200).json({
@@ -396,8 +406,12 @@ exports.getMe = async (req, res, next) => {
 // @access  Private
 exports.logout = async (req, res, next) => {
     try {
-        // In a stateless JWT system, logout is handled client-side by removing the token
-        // This endpoint is mainly for logging purposes
+        // Revoke active JWTs on logout by bumping tokenVersion
+        if (req.userType === 'member' && req.user?._id) {
+            await Member.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
+        } else if (req.userType === 'admin' && req.user?._id) {
+            await Admin.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
+        }
 
         res.status(200).json({
             success: true,

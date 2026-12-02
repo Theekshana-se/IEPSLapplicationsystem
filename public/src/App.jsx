@@ -45,13 +45,25 @@ import PublicMemberStatus from './pages/PublicMemberStatus';
 
 // Route Protection
 import { ProtectedRoute, PublicRoute, RoleRoute, AdminRoute, MemberRoute } from './components/ProtectedRoute';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
 import './index.css';
 
+function AdminIndexRedirect() {
+  const { user } = useAuth();
+  return (
+    <Navigate
+      to={user?.role === 'super_admin' ? '/admin/administrators' : '/admin/dashboard'}
+      replace
+    />
+  );
+}
+
 function App() {
   return (
-    <Router>
-      <Routes>
+    <AuthProvider>
+      <Router>
+        <Routes>
         {/* Public Routes */}
         <Route path="/" element={<LandingPage />} />
         <Route path="/about" element={<AboutPage />} />
@@ -79,7 +91,7 @@ function App() {
 
         {/* Admin Routes - Protected by AdminRoute */}
         <Route path="/admin" element={<AdminRoute><AdminLayout /></AdminRoute>}>
-          <Route index element={<Navigate to={JSON.parse(localStorage.getItem('user') || '{}').role === 'super_admin' ? '/admin/administrators' : '/admin/dashboard'} replace />} />
+          <Route index element={<AdminIndexRedirect />} />
           <Route path="dashboard" element={<RoleRoute roles={['admin', 'reviewer']}><AdminDashboard /></RoleRoute>} />
           <Route path="pending" element={<RoleRoute roles={['admin', 'reviewer']}><PendingRegistrations /></RoleRoute>} />
           <Route path="members" element={<RoleRoute roles={['admin', 'reviewer']}><AllMembers /></RoleRoute>} />
@@ -110,6 +122,7 @@ function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Router>
+    </AuthProvider>
   );
 }
 

@@ -10,11 +10,13 @@ import {
 import { formatCurrency, formatDate, formatPaymentStatus, getAssetUrl } from '../../utils/helpers';
 import { BellRing, Search, CheckCircle2, AlertTriangle, CalendarClock, Send } from 'lucide-react';
 import Modal from '../../components/Modal';
+import { useAuth } from '../../context/AuthContext';
 
 const currentYear = new Date().getFullYear();
 
 export default function PaymentManagement() {
-    const canManage = JSON.parse(localStorage.getItem('user') || '{}').role === 'admin';
+    const { user } = useAuth();
+    const canManage = user?.role === 'admin';
     const [summary, setSummary] = useState(null);
     const [payments, setPayments] = useState([]);
     const [allMembers, setAllMembers] = useState([]);

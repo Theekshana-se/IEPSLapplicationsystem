@@ -199,6 +199,10 @@ const memberSchema = new mongoose.Schema({
   },
 
   // Timestamps
+  tokenVersion: {
+    type: Number,
+    default: 0
+  },
   lastLogin: Date
 }, {
   timestamps: true

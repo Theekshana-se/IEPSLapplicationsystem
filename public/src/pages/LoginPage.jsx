@@ -37,8 +37,8 @@ export default function LoginPage() {
 
             if (response.success) {
                 // Store user data
-                localStorage.setItem('token', response.data.token);
-                localStorage.setItem('user', JSON.stringify(response.data.user));
+                // Session already persisted via authApi.login -> setSession
+                // Session stored by authApi.login
 
                 const user = response.data.user;
 
@@ -47,7 +47,7 @@ export default function LoginPage() {
                     navigate(user.role === 'super_admin' ? '/admin/administrators' : '/admin/dashboard');
                 } else if (user.userType === 'member') {
                     // For members, check registration progress
-                    if (user.currentStep && user.currentStep < 8) {
+                    if (user.currentStep && user.currentStep < 8 && user.status === 'pending') {
                         // If registration not complete, redirect to next step
                         navigate(`/registration/step${user.currentStep + 1}`);
                     } else {

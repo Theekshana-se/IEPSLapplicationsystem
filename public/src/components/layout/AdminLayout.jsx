@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { logout } from '../../api/authApi';
+import { useAuth } from '../../context/AuthContext';
 import {
     LayoutDashboard,
     Users,
@@ -28,7 +29,8 @@ export default function AdminLayout() {
         await logout();
     };
 
-    const user = JSON.parse(localStorage.getItem('user') || '{}');
+    const { user: authUser } = useAuth();
+    const user = authUser || {};
     const standardMenuItems = [
         { path: '/admin/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
         { path: '/admin/pending', icon: UserCheck, label: 'Pending Registrations' },

@@ -1,4 +1,10 @@
 import api from './axios';
+import {
+    clearSession,
+    getStoredToken,
+    getStoredUser as readStoredUser,
+    setSession
+} from '../utils/authStorage';
 
 // Register new member
 export const registerMember = async (data) => {
@@ -12,8 +18,10 @@ export const login = async (email, password, userType) => {
 
     // Store token and user data
     if (response.data.success) {
-        localStorage.setItem('token', response.data.data.token);
-        localStorage.setItem('user', JSON.stringify(response.data.data.user));
+        setSession({
+            token: response.data.data.token,
+            user: response.data.data.user
+        });
     }
 
     return response.data;
@@ -33,25 +41,31 @@ export const resetPassword = async (token, password) => {
     const response = await api.post(`/auth/reset-password/${token}`, { password });
 
     if (response.data.success) {
-        localStorage.setItem('token', response.data.data.token);
-        localStorage.setItem('user', JSON.stringify(response.data.data.user));
+        setSession({
+            token: response.data.data.token,
+            user: response.data.data.user
+        });
     }
 
     return response.data;
 };
 
 // Logout
-export const logout = async () => {
+export const logout = async (redirectTo = '/') => {
     try {
-        await api.post('/auth/logout');
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        window.location.href = '/'; // Redirect to landing page
+        if (getStoredToken()) {
+            await api.post('/auth/logout');
+        }
+        clearSession();
+        if (redirectTo) {
+            window.location.assign(redirectTo);
+        }
         return { success: true };
     } catch (error) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        window.location.href = '/'; // Redirect to landing page even on error
+        clearSession();
+        if (redirectTo) {
+            window.location.assign(redirectTo);
+        }
         return { success: false, message: error.response?.data?.message || 'Logout failed' };
     }
 };
@@ -64,11 +78,10 @@ export const getCurrentUser = async () => {
 
 // Check if user is authenticated
 export const isAuthenticated = () => {
-    return !!localStorage.getItem('token');
+    return Boolean(getStoredToken() && readStoredUser());
 };
 
 // Get user from localStorage
 export const getStoredUser = () => {
-    const userStr = localStorage.getItem('user');
-    return userStr ? JSON.parse(userStr) : null;
+    return readStoredUser();
 };

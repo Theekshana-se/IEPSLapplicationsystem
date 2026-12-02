@@ -8,6 +8,9 @@ const { contentRoot } = require("./utils/fileStorage");
 
 const app = express();
 
+// Trust first proxy when deployed behind Render/Railway/Nginx/Vercel
+app.set("trust proxy", 1);
+
 // Security middleware
 app.use(helmet({
     crossOriginResourcePolicy: false
@@ -24,11 +27,13 @@ app.use(cors({
             return callback(null, true);
         }
 
-        const allowedOrigins = [
-            process.env.FRONTEND_URL
-        ].filter(Boolean);
+        const normalizedOrigin = origin.replace(/\/$/, '');
+        const allowedOrigins = (process.env.FRONTEND_URL || '')
+            .split(',')
+            .map((url) => url.trim().replace(/\/$/, ''))
+            .filter(Boolean);
 
-        if (allowedOrigins.indexOf(origin) !== -1) {
+        if (allowedOrigins.includes(normalizedOrigin)) {
             return callback(null, true);
         }
 

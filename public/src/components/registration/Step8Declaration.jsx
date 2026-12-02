@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { saveRegistrationStep } from '../../api/registrationApi';
+import { logout } from '../../api/authApi';
 import { CheckCircle2, AlertCircle } from 'lucide-react';
 
 const declarationSchema = z.object({
@@ -14,10 +14,18 @@ const declarationSchema = z.object({
 });
 
 export default function Step8Declaration({ onComplete }) {
-    const navigate = useNavigate();
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState(false);
+    const redirectTimerRef = useRef(null);
+
+    useEffect(() => {
+        return () => {
+            if (redirectTimerRef.current) {
+                clearTimeout(redirectTimerRef.current);
+            }
+        };
+    }, []);
 
     const {
         register,
@@ -37,12 +45,9 @@ export default function Step8Declaration({ onComplete }) {
                 setSuccess(true);
                 onComplete?.();
 
-                // Clear localStorage to force fresh login after registration
-                // This prevents PublicRoute from redirecting back to registration
-                setTimeout(() => {
-                    localStorage.removeItem('token');
-                    localStorage.removeItem('user');
-                    window.location.href = '/login';
+                // Revoke registration token and clear session before routing to fresh login
+                redirectTimerRef.current = setTimeout(() => {
+                    logout('/login');
                 }, 3000);
             }
         } catch (err) {

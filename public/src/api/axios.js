@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { TOKEN_KEY, clearSession, getStoredToken } from '../utils/authStorage';
 
 // Create axios instance with base configuration
 const api = axios.create({
@@ -12,9 +13,12 @@ const api = axios.create({
 // Request interceptor - add auth token to requests
 api.interceptors.request.use(
     (config) => {
-        const token = localStorage.getItem('token');
+        const hadRawToken = typeof localStorage !== 'undefined' && Boolean(localStorage.getItem(TOKEN_KEY));
+        const token = getStoredToken();
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
+        } else if (hadRawToken) {
+            clearSession();
         }
         return config;
     },
@@ -32,12 +36,12 @@ api.interceptors.response.use(
         }
 
         if (error.response) {
-            // Handle 401 Unauthorized - redirect to login
+            // Handle 401 Unauthorized on authenticated endpoints
             if (error.response.status === 401) {
-                localStorage.removeItem('token');
-                localStorage.removeItem('user');
-                if (!window.location.pathname.startsWith('/login')) {
-                    window.location.href = '/login';
+                const requestUrl = String(error.config?.url || '');
+                const isPublicAuthRequest = /\/auth\/(login|register|forgot-password|reset-password)/.test(requestUrl);
+                if (!isPublicAuthRequest) {
+                    clearSession();
                 }
             }
 

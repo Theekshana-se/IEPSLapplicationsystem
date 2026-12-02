@@ -2,15 +2,53 @@ const jwt = require('jsonwebtoken');
 const Member = require('../models/Member');
 const Admin = require('../models/Admin');
 
+function extractBearerToken(req) {
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+        return req.headers.authorization.slice(7).trim();
+    }
+    return null;
+}
+
+async function resolveAuthenticatedAccount(decoded) {
+    if (!decoded || !decoded.id || !decoded.type) {
+        return { errorMessage: 'Invalid authentication token' };
+    }
+
+    let user = null;
+    let userType = null;
+
+    if (decoded.type === 'member') {
+        user = await Member.findById(decoded.id);
+        userType = 'member';
+    } else if (decoded.type === 'admin') {
+        user = await Admin.findById(decoded.id);
+        userType = 'admin';
+    } else {
+        return { errorMessage: 'Invalid authentication token type' };
+    }
+
+    if (!user) {
+        return { errorMessage: 'User not found' };
+    }
+
+    // Enforce active state for admins even if they still hold an unexpired JWT.
+    if (userType === 'admin' && user.isActive === false) {
+        return { errorMessage: 'Your account has been deactivated. Please contact an administrator.' };
+    }
+
+    const tokenVersion = Number.isInteger(decoded.tokenVersion) ? decoded.tokenVersion : 0;
+    const accountVersion = Number.isInteger(user.tokenVersion) ? user.tokenVersion : 0;
+    if (tokenVersion !== accountVersion) {
+        return { errorMessage: 'Session has been revoked or expired. Please login again.' };
+    }
+
+    return { user, userType };
+}
+
 // Protect routes - verify JWT token
 exports.protect = async (req, res, next) => {
     try {
-        let token;
-
-        // Check for token in Authorization header
-        if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-            token = req.headers.authorization.split(' ')[1];
-        }
+        const token = extractBearerToken(req);
 
         if (!token) {
             return res.status(401).json({
@@ -19,33 +57,27 @@ exports.protect = async (req, res, next) => {
             });
         }
 
+        let decoded;
         try {
-            // Verify token
-            const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-            // Attach user to request based on type
-            if (decoded.type === 'member') {
-                req.user = await Member.findById(decoded.id);
-                req.userType = 'member';
-            } else if (decoded.type === 'admin') {
-                req.user = await Admin.findById(decoded.id);
-                req.userType = 'admin';
-            }
-
-            if (!req.user) {
-                return res.status(401).json({
-                    success: false,
-                    message: 'User not found'
-                });
-            }
-
-            next();
+            decoded = jwt.verify(token, process.env.JWT_SECRET);
         } catch (error) {
             return res.status(401).json({
                 success: false,
                 message: 'Token is invalid or expired'
             });
         }
+
+        const resolved = await resolveAuthenticatedAccount(decoded);
+        if (!resolved.user) {
+            return res.status(401).json({
+                success: false,
+                message: resolved.errorMessage
+            });
+        }
+
+        req.user = resolved.user;
+        req.userType = resolved.userType;
+        next();
     } catch (error) {
         next(error);
     }
@@ -91,9 +123,10 @@ exports.checkMemberOwnership = (req, res, next) => {
 };
 
 // Generate JWT token
-exports.generateToken = (id, type) => {
+exports.generateToken = (id, type, tokenVersion = 0) => {
+    const version = Number.isInteger(tokenVersion) ? tokenVersion : 0;
     return jwt.sign(
-        { id, type },
+        { id, type, tokenVersion: version },
         process.env.JWT_SECRET,
         { expiresIn: process.env.JWT_EXPIRE || '7d' }
     );
@@ -102,22 +135,17 @@ exports.generateToken = (id, type) => {
 // Optional auth - parse token if present, but proceed if not
 exports.optionalAuth = async (req, res, next) => {
     try {
-        let token;
-        if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-            token = req.headers.authorization.split(' ')[1];
-        }
+        const token = extractBearerToken(req);
         if (token) {
             try {
                 const decoded = jwt.verify(token, process.env.JWT_SECRET);
-                if (decoded.type === 'member') {
-                    req.user = await Member.findById(decoded.id);
-                    req.userType = 'member';
-                } else if (decoded.type === 'admin') {
-                    req.user = await Admin.findById(decoded.id);
-                    req.userType = 'admin';
+                const resolved = await resolveAuthenticatedAccount(decoded);
+                if (resolved.user) {
+                    req.user = resolved.user;
+                    req.userType = resolved.userType;
                 }
             } catch (err) {
-                // Ignore invalid token in optional mode
+                // Ignore invalid or revoked token in optional mode
             }
         }
         next();
